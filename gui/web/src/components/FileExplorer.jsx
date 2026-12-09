@@ -5,7 +5,7 @@ import { fsOp } from '../lib/api.js';
  * Workspace file tree backed by the C server's /api/library + /api/fs.
  * Workspace folders are writable; examples/tests are read-only fixtures.
  */
-export default function FileExplorer({ files, activePath, onOpen, onRefresh, onToast }) {
+export default function FileExplorer({ files, activePath, onOpen, onRename, onRefresh, onToast }) {
   const [menu, setMenu] = useState(null); // {x, y, file}
   const menuRef = useRef(null);
 
@@ -67,11 +67,16 @@ export default function FileExplorer({ files, activePath, onOpen, onRefresh, onT
 
   const doRename = (file) =>
     act(async () => {
-      const name = window.prompt('Rename to:', file.name);
-      if (!name || name === file.name) return;
-      const to = `${file.dir}/${name.replace(/[/\\]/g, '_')}`;
-      await fsOp({ op: 'rename', path: file.path, to });
-      onToast(`Renamed to ${name}`, 'info');
+      const name = window.prompt('Rename to:', file.name)?.trim();
+      if (!name) return;
+      const stem = name.replace(/\.helix$/i, '').trim();
+      if (!stem) throw new Error('Enter a filename before the .helix extension.');
+      const safe = stem.replace(/[/\\]/g, '_') + '.helix';
+      if (safe === file.name) return;
+      const parent = file.path.slice(0, file.path.lastIndexOf('/') + 1);
+      const to = parent + safe;
+      await onRename(file.path, to);
+      onToast(`Renamed to ${to}`, 'info');
     });
 
   const doDelete = (file) =>

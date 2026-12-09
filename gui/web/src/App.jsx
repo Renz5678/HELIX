@@ -45,7 +45,8 @@ export default function App() {
   const activeTabObj = tabs.find((t) => t.id === activeTab);
   const code = activeTabObj?.code ?? '';
   const nextTabId = useRef(1);
-  const pendingOpen = useRef(null);
+  const pendingOpens = useRef(new Map());
+  const requestedOpen = useRef(null);
   const pendingSaves = useRef(new Map());
   const pendingRenames = useRef(new Set());
   const [report, setReport] = useState(null);
@@ -64,7 +65,6 @@ export default function App() {
   const [conn, setConn] = useState('online');
   const [toasts, setToasts] = useState([]);
   const [consoleLines, setConsoleLines] = useState([]);
-  const [jumpRequest, setJumpRequest] = useState(null);
 
   const editorRef = useRef(null);
   const debounceRef = useRef(null);
@@ -134,7 +134,7 @@ export default function App() {
     || [...pendingSaves.current.values()].includes(path), []);
 
   function switchTab(id) {
-    pendingOpen.current = null;
+    requestedOpen.current = null;
     dispatch({ type: 'select', id });
   }
 
@@ -146,23 +146,34 @@ export default function App() {
       return;
     }
 
-    const request = { path };
-    pendingOpen.current = request;
+    const pending = pendingOpens.current.get(path);
+    if (pending) {
+      requestedOpen.current = pending;
+      return;
+    }
+    const request = Symbol(path);
+    pendingOpens.current.set(path, request);
+    requestedOpen.current = request;
     try {
       const text = await readFile(path);
-      if (request !== pendingOpen.current) return;
-      dispatch({ type: 'open', tab: { id: nextTabId.current++, path, name, ro, code: text } });
+      if (pendingOpens.current.get(path) !== request) return;
+      dispatch({
+        type: 'open',
+        activate: requestedOpen.current === request,
+        tab: { id: nextTabId.current++, path, name, ro, code: text },
+      });
       log('info', `opened ${path}`);
     } catch (err) {
-      if (request === pendingOpen.current) toast(err.message, 'error');
+      if (pendingOpens.current.get(path) === request) toast(err.message, 'error');
     } finally {
-      if (request === pendingOpen.current) pendingOpen.current = null;
+      if (pendingOpens.current.get(path) === request) pendingOpens.current.delete(path);
+      if (requestedOpen.current === request) requestedOpen.current = null;
     }
   }
 
   function closeTab(tab) {
     if (hasUnsavedChanges(tab) && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
-    if (tab.id === activeTab) pendingOpen.current = null;
+    if (tab.id === activeTab) requestedOpen.current = null;
     dispatch({ type: 'close', id: tab.id });
   }
 
@@ -192,7 +203,7 @@ export default function App() {
       }
 
       pendingSaves.current.set(tab.id, path);
-      if (pendingOpen.current?.path === path) pendingOpen.current = null;
+      pendingOpens.current.delete(path);
       await fsOp({ op: 'write', path, body: code });
       dispatch({ type: 'saved', id: tab.id, path, code, saveAs });
       toast(`Saved ${path}`, 'info');
@@ -218,7 +229,7 @@ export default function App() {
     pendingRenames.current.add(to);
     try {
       await fsOp({ op: 'rename', path: from, to });
-      if (pendingOpen.current?.path === from) pendingOpen.current = null;
+      pendingOpens.current.delete(from);
       dispatch({ type: 'renamed', from, to });
     } finally {
       pendingRenames.current.delete(from);
@@ -228,7 +239,7 @@ export default function App() {
 
   function loadSample(key) {
     if (!key) return;
-    pendingOpen.current = null;
+    requestedOpen.current = null;
     dispatch({ type: 'open', tab: {
       id: nextTabId.current++, sampleKey: key, name: `sample_${key}.helix`, ro: true, code: SAMPLES[key],
     } });
@@ -237,8 +248,7 @@ export default function App() {
 
   /* ---- jump helper ---- */
   const jumpTo = useCallback((line, column) => {
-    setJumpRequest({ line, column, n: Date.now() });
-    editorRef.current?.focus();
+    editorRef.current?.jumpTo(line, column);
   }, []);
 
   /* ---- keyboard shortcuts ---- */
@@ -376,10 +386,10 @@ export default function App() {
 
           {/* editor */}
           <Editor
+            documentId={activeTab}
             code={code}
             onChange={editActive}
             diagnostics={diagnostics}
-            jumpRequest={jumpRequest}
             onCursor={setCursor}
             findOpen={findOpen}
             onCloseFind={() => setFindOpen(false)}

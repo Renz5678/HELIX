@@ -57,3 +57,19 @@ test('saving a sample as a file leaves the original sample available', () => {
   assert.equal(active(state).code, 'custom');
   assert.equal(active(state).ro, false);
 });
+
+test('textarea line ending normalization alone does not make a tab dirty', () => {
+  let state = open(empty, { ...file, code: 'rule A:\r\nend\r\n' });
+  state = edit(state, 'rule A:\nend\n# draft');
+  assert.ok(hasUnsavedChanges(active(state)));
+  state = edit(state, 'rule A:\nend\n');
+  assert.equal(hasUnsavedChanges(active(state)), false);
+});
+
+test('a late file read registers the tab without taking focus', () => {
+  let state = open(empty, sample);
+  state = editorTabs(state, { type: 'open', activate: false, tab: file });
+  assert.equal(active(state).id, sample.id);
+  state = editorTabs(state, { type: 'select', id: file.id });
+  assert.equal(active(state).code, file.code);
+});

@@ -32,7 +32,8 @@ export async function readFile(path) {
 
 export async function fsOp({ op, path, to = '', kind = '', body = '' }) {
   const q = new URLSearchParams({ op, path, to, kind });
-  const res = await fetch('/api/fs?' + q.toString(), {
+  // The C server decodes percent escapes. A literal plus is already encoded as %2B.
+  const res = await fetch('/api/fs?' + q.toString().replaceAll('+', '%20'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body,

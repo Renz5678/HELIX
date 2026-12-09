@@ -1,5 +1,7 @@
 export function hasUnsavedChanges(tab) {
-  return tab.code !== tab.savedCode;
+  if (tab.code === tab.savedCode) return false;
+  // The textarea uses LF even when the file on disk uses CRLF.
+  return tab.code.replace(/\r\n?/g, '\n') !== tab.savedCode.replace(/\r\n?/g, '\n');
 }
 
 export function editorTabs(state, action) {
@@ -8,8 +10,10 @@ export function editorTabs(state, action) {
     case 'open': {
       const tab = action.tab;
       const existing = tabs.find((t) => tab.path ? t.path === tab.path : t.sampleKey === tab.sampleKey);
-      if (existing) return { tabs, activeTab: existing.id };
-      return { tabs: [...tabs, { ...tab, savedCode: tab.code }], activeTab: tab.id };
+      return {
+        tabs: existing ? tabs : [...tabs, { ...tab, savedCode: tab.code }],
+        activeTab: action.activate === false ? activeTab : existing?.id ?? tab.id,
+      };
     }
     case 'select':
       return { tabs, activeTab: action.id };

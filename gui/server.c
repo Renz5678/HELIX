@@ -447,6 +447,7 @@ static long read_request(SOCKET c, char *buf, size_t cap) {
 /* Request handling                                                    */
 /* ------------------------------------------------------------------ */
 static void handle_client(SOCKET c) {
+    static const char invalid_module_path[] = "Invalid module path";
     char *req = (char *)malloc(REQUEST_CAP + 1);
     if (!req) return;
 
@@ -609,9 +610,8 @@ static void handle_client(SOCKET c) {
                strncmp(path, "/api/library/file?", 18) == 0) {
         char rel[512] = {0};
         if (!query_param(path, "path", rel, sizeof(rel)) || !is_safe_module_path(rel)) {
-            const char *msg = "Invalid module path";
             send_response(c, "403 Forbidden", "text/plain; charset=utf-8",
-                          msg, strlen(msg));
+                          invalid_module_path, sizeof(invalid_module_path) - 1);
         } else {
             size_t len = 0;
             char *content = read_file_all(rel, &len);

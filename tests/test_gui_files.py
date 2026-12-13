@@ -39,10 +39,10 @@ class FileOperations(unittest.TestCase):
                     else:
                         self.fail("Server did not start")
 
-                    def post(op, body):
+                    def post(op, body, target=relative):
                         conn = HTTPConnection("127.0.0.1", port, timeout=5)
                         try:
-                            query = urlencode({"op": op, "path": relative})
+                            query = urlencode({"op": op, "path": target})
                             conn.request("POST", f"/api/fs?{query}", body)
                             response = conn.getresponse()
                             return response.status, json.load(response)
@@ -52,11 +52,15 @@ class FileOperations(unittest.TestCase):
                     original = b"original\r\n\x00\xff"
                     self.assertEqual(post("create", original), (200, {"ok": True}))
                     self.assertEqual(path.read_bytes(), original)
-                    status, result = post("create", b"new")
-                    self.assertEqual(path.read_bytes(), original)
-                    self.assertEqual(status, 409)
-                    self.assertFalse(result["ok"])
-                    self.assertIn("already exists", result["error"])
+                    # Windows also resolves case variants and trailing periods
+                    # to the existing file on a normal case-insensitive volume.
+                    for target in (relative, relative.replace("rules/example", "Rules/EXAMPLE"), relative + "."):
+                        with self.subTest(target=target):
+                            status, result = post("create", b"new", target)
+                            self.assertEqual(path.read_bytes(), original)
+                            self.assertEqual(status, 409)
+                            self.assertFalse(result["ok"])
+                            self.assertIn("already exists", result["error"])
                     self.assertEqual(post("write", b"saved"), (200, {"ok": True}))
                     self.assertEqual(path.read_bytes(), b"saved")
                 finally:

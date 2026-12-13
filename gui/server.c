@@ -509,7 +509,8 @@ static void handle_client(SOCKET c) {
             serve_static(c, clean);
         }
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/health") == 0) {
-        send_json(c, "200 OK", "{\"ok\":true}", 12);
+        const char *health = "{\"ok\":true}";
+        send_json(c, "200 OK", health, strlen(health));
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/library") == 0) {
         Buf b = {NULL, 0, 0};
         if (buf_init(&b, 2048)) {
@@ -606,15 +607,11 @@ static void handle_client(SOCKET c) {
         send_json(c, status, resp, strlen(resp));
     } else if (strcmp(method, "GET") == 0 &&
                strncmp(path, "/api/library/file?", 18) == 0) {
-        const char *q = strstr(path, "path=");
         char rel[512] = {0};
-        if (q) {
-            snprintf(rel, sizeof(rel), "%s", q + 5);
-            url_decode(rel);
-        }
-        if (!rel[0] || !is_safe_module_path(rel)) {
+        if (!query_param(path, "path", rel, sizeof(rel)) || !is_safe_module_path(rel)) {
+            const char *msg = "Invalid module path";
             send_response(c, "403 Forbidden", "text/plain; charset=utf-8",
-                          "Invalid module path", 18);
+                          msg, strlen(msg));
         } else {
             size_t len = 0;
             char *content = read_file_all(rel, &len);

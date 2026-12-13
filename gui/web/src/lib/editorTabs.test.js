@@ -109,3 +109,12 @@ test('deleting a dirty file keeps its draft independent of a recreated file', ()
   assert.equal(hasUnsavedChanges(state.tabs[0]), false);
   assert.equal(active(state).id, 4);
 });
+
+test('a late save cannot bind a replacement sample to a previously closed file', () => {
+  const fallback = open(empty, { ...sample, id: 3 });
+  let state = open(open(empty, sample), file);
+  state = editorTabs(state, { type: 'close', id: sample.id });
+  state = editorTabs(state, { type: 'deleted', path: file.path, fallback });
+  state = editorTabs(state, { type: 'saved', id: sample.id, path: file.path, code: 'late', saveAs: true });
+  assert.deepEqual(state, fallback);
+});

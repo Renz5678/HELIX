@@ -36,16 +36,16 @@ const TAB_VIEWS = [
   { id: 'console', label: 'Console' },
 ];
 
-function initialTabs() {
+function initialTabs(id = 0) {
   return editorTabs(
     { tabs: [], activeTab: null },
-    { type: 'open', tab: { id: 0, sampleKey: 'basic', name: 'sample_basic.helix', code: SAMPLES.basic, ro: true } },
+    { type: 'open', tab: { id, sampleKey: 'basic', name: 'sample_basic.helix', code: SAMPLES.basic, ro: true } },
   );
 }
 
 export default function App() {
   /* ---- document state ---- */
-  const [{ tabs, activeTab }, dispatch] = useReducer(editorTabs, null, initialTabs);
+  const [{ tabs, activeTab }, dispatch] = useReducer(editorTabs, 0, initialTabs);
   const activeTabObj = tabs.find((t) => t.id === activeTab);
   const code = activeTabObj?.code ?? '';
   const nextTabId = useRef(1);
@@ -143,14 +143,14 @@ export default function App() {
   }
 
   async function openFile(path, name, ro) {
-    const existing = tabs.find((t) => pathKey(t.path) === pathKey(path));
+    const key = pathKey(path);
+    const existing = tabs.find((t) => pathKey(t.path) === key);
     if (existing) return switchTab(existing.id);
     if (isPathBusy(path)) {
       toast('Wait for the file operation to finish before opening it.', 'info');
       return;
     }
 
-    const key = pathKey(path);
     const pending = pendingOpens.current.get(key);
     if (pending) {
       requestedOpen.current = pending;
@@ -195,6 +195,10 @@ export default function App() {
       if (saveAs) {
         const name = window.prompt('Save as (under workspace/):', tab.name.endsWith('.helix') ? tab.name : tab.name + '.helix');
         if (!name) return;
+        if (/[. ]$/.test(name)) {
+          toast('A Windows filename cannot end in a space or period.', 'error');
+          return;
+        }
         const folder = window.prompt('Folder:', 'rules') || 'rules';
         path = `workspace/${folder.replace(/[^a-z0-9_\-]/gi, '')}/${name.replace(/[/\\]/g, '_')}`;
         if (tabs.some((t) => pathKey(t.path) === pathKey(path))) {
@@ -209,7 +213,7 @@ export default function App() {
 
       pendingSaves.current.set(tab.id, pathKey(path));
       pendingOpens.current.delete(pathKey(path));
-      await fsOp({ op: tab.savedCode === null ? 'create' : 'write', path, body: code });
+      await fsOp({ op: saveAs ? 'create' : 'write', path, body: code });
       dispatch({ type: 'saved', id: tab.id, path, code, saveAs });
       toast(`Saved ${path}`, 'info');
       log('ok', `saved ${path}`);
@@ -223,7 +227,8 @@ export default function App() {
   }, [activeTabObj, code, isPathBusy, log, refreshLibrary, tabs, toast]);
 
   async function renameFile(from, to) {
-    if (tabs.some((t) => pathKey(t.path) === pathKey(to) && pathKey(t.path) !== pathKey(from))) {
+    const destination = pathKey(to);
+    if (destination !== pathKey(from) && tabs.some((t) => pathKey(t.path) === destination)) {
       throw new Error('That file is already open. Choose a different name.');
     }
     if (isPathBusy(from) || isPathBusy(to)) {
@@ -246,7 +251,7 @@ export default function App() {
       pendingOpens.current.delete(pathKey(from));
       dispatch(to
         ? { type: 'renamed', from, to }
-        : { type: 'deleted', path: from, fallback: initialTabs() });
+        : { type: 'deleted', path: from, fallback: initialTabs(nextTabId.current++) });
     } finally {
       for (const key of keys) pendingMutations.current.delete(key);
     }

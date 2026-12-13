@@ -73,3 +73,39 @@ test('a late file read registers the tab without taking focus', () => {
   state = editorTabs(state, { type: 'select', id: file.id });
   assert.equal(active(state).code, file.code);
 });
+
+test('Windows folder aliases select one draft and rename it without changing the saved text', () => {
+  const alias = 'workspace/Rules/a.helix';
+  const to = 'workspace/rules/New Name.helix';
+  let state = edit(open(empty, { ...file, path: alias }), 'draft');
+  state = open(state, { ...file, id: 3 });
+  assert.equal(state.tabs.length, 1);
+  assert.equal(active(state).code, 'draft');
+  state = editorTabs(state, { type: 'renamed', from: file.path, to });
+  assert.equal(active(state).path, to);
+  assert.equal(active(state).savedCode, file.code);
+  assert.equal(active(state).code, 'draft');
+});
+
+test('a successful delete removes the clean buffer before the same name is reused', () => {
+  let state = open(open(empty, sample), file);
+  state = editorTabs(state, { type: 'deleted', path: file.path });
+  assert.equal(active(state).id, sample.id);
+  state = open(state, { ...file, id: 3, code: 'new contents' });
+  assert.equal(active(state).code, 'new contents');
+  assert.equal(hasUnsavedChanges(active(state)), false);
+});
+
+test('deleting a dirty file keeps its draft independent of a recreated file', () => {
+  let state = edit(open(empty, file), '');
+  state = editorTabs(state, { type: 'deleted', path: 'workspace/Rules/A.helix' });
+  assert.equal(active(state).code, '');
+  assert.ok(!active(state).path);
+  assert.ok(hasUnsavedChanges(active(state)));
+  state = open(state, { ...file, id: 4, code: 'new contents' });
+  assert.equal(state.tabs.length, 2);
+  assert.equal(active(state).code, 'new contents');
+  state = editorTabs(state, { type: 'saved', id: file.id, saveAs: true, path: 'workspace/rules/recovered.helix', code: '' });
+  assert.equal(hasUnsavedChanges(state.tabs[0]), false);
+  assert.equal(active(state).id, 4);
+});

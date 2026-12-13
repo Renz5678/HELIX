@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
+import { pathKey } from '../lib/editorTabs.js';
 import { fsOp } from '../lib/api.js';
 
 /*
  * Workspace file tree backed by the C server's /api/library + /api/fs.
  * Workspace folders are writable; examples/tests are read-only fixtures.
  */
-export default function FileExplorer({ files, activePath, onOpen, onRename, onRefresh, onToast }) {
+export default function FileExplorer({ files, activePath, onOpen, onRename, onDelete, onRefresh, onToast }) {
   const [menu, setMenu] = useState(null); // {x, y, file}
   const menuRef = useRef(null);
 
@@ -82,7 +83,7 @@ export default function FileExplorer({ files, activePath, onOpen, onRename, onRe
   const doDelete = (file) =>
     act(async () => {
       if (!window.confirm(`Delete ${file.path}?`)) return;
-      await fsOp({ op: 'delete', path: file.path });
+      await onDelete(file.path);
       onToast(`Deleted ${file.path}`, 'info');
     });
 
@@ -120,7 +121,7 @@ export default function FileExplorer({ files, activePath, onOpen, onRename, onRe
               <div
                 key={f.path}
                 className={`flex cursor-pointer items-center gap-1.5 border-l-2 py-1 pl-6 pr-2.5 text-helix-muted transition-colors hover:bg-cyan-400/5 hover:text-helix-text ${
-                  f.path === activePath ? 'border-l-helix-cyan bg-cyan-400/10 text-helix-cyan' : 'border-transparent'
+                  pathKey(f.path) === pathKey(activePath) ? 'border-l-helix-cyan bg-cyan-400/10 text-helix-cyan' : 'border-transparent'
                 }`}
                 onClick={() => onOpen(f.path, f.name, f.ro)}
                 onContextMenu={(e) => { e.preventDefault(); if (!f.ro) setMenu({ x: e.clientX, y: e.clientY, file: f }); }}

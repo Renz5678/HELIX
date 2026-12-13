@@ -12,7 +12,7 @@ import { computeMeta } from './lib/meta.js';
 import { terminologyDiagnostics } from './lib/terminology.js';
 import { SAMPLES, SAMPLE_LABELS } from './lib/samples.js';
 import { exportJson, exportYaml } from './lib/export.js';
-import { editorTabs, hasUnsavedChanges } from './lib/editorTabs.js';
+import { editorTabs, hasUnsavedChanges, pathKey } from './lib/editorTabs.js';
 
 const PANELS = [
   {
@@ -36,19 +36,23 @@ const TAB_VIEWS = [
   { id: 'console', label: 'Console' },
 ];
 
-export default function App() {
-  /* ---- document state ---- */
-  const [{ tabs, activeTab }, dispatch] = useReducer(editorTabs, null, () => editorTabs(
+function initialTabs() {
+  return editorTabs(
     { tabs: [], activeTab: null },
     { type: 'open', tab: { id: 0, sampleKey: 'basic', name: 'sample_basic.helix', code: SAMPLES.basic, ro: true } },
-  ));
+  );
+}
+
+export default function App() {
+  /* ---- document state ---- */
+  const [{ tabs, activeTab }, dispatch] = useReducer(editorTabs, null, initialTabs);
   const activeTabObj = tabs.find((t) => t.id === activeTab);
   const code = activeTabObj?.code ?? '';
   const nextTabId = useRef(1);
   const pendingOpens = useRef(new Map());
   const requestedOpen = useRef(null);
   const pendingSaves = useRef(new Map());
-  const pendingRenames = useRef(new Set());
+  const pendingMutations = useRef(new Set());
   const [report, setReport] = useState(null);
   const [ast, setAst] = useState(null);
   const [analyzeSeq, setAnalyzeSeq] = useState(0);
@@ -130,8 +134,8 @@ export default function App() {
   useEffect(() => { refreshLibrary(); }, [refreshLibrary]);
 
   /* ---- tabs / files ---- */
-  const isPathBusy = useCallback((path) => pendingRenames.current.has(path)
-    || [...pendingSaves.current.values()].includes(path), []);
+  const isPathBusy = useCallback((path) => pendingMutations.current.has(pathKey(path))
+    || [...pendingSaves.current.values()].includes(pathKey(path)), []);
 
   function switchTab(id) {
     requestedOpen.current = null;
@@ -139,24 +143,25 @@ export default function App() {
   }
 
   async function openFile(path, name, ro) {
-    const existing = tabs.find((t) => t.path === path);
+    const existing = tabs.find((t) => pathKey(t.path) === pathKey(path));
     if (existing) return switchTab(existing.id);
     if (isPathBusy(path)) {
       toast('Wait for the file operation to finish before opening it.', 'info');
       return;
     }
 
-    const pending = pendingOpens.current.get(path);
+    const key = pathKey(path);
+    const pending = pendingOpens.current.get(key);
     if (pending) {
       requestedOpen.current = pending;
       return;
     }
     const request = Symbol(path);
-    pendingOpens.current.set(path, request);
+    pendingOpens.current.set(key, request);
     requestedOpen.current = request;
     try {
       const text = await readFile(path);
-      if (pendingOpens.current.get(path) !== request) return;
+      if (pendingOpens.current.get(key) !== request) return;
       dispatch({
         type: 'open',
         activate: requestedOpen.current === request,
@@ -164,9 +169,9 @@ export default function App() {
       });
       log('info', `opened ${path}`);
     } catch (err) {
-      if (pendingOpens.current.get(path) === request) toast(err.message, 'error');
+      if (pendingOpens.current.get(key) === request) toast(err.message, 'error');
     } finally {
-      if (pendingOpens.current.get(path) === request) pendingOpens.current.delete(path);
+      if (pendingOpens.current.get(key) === request) pendingOpens.current.delete(key);
       if (requestedOpen.current === request) requestedOpen.current = null;
     }
   }
@@ -192,7 +197,7 @@ export default function App() {
         if (!name) return;
         const folder = window.prompt('Folder:', 'rules') || 'rules';
         path = `workspace/${folder.replace(/[^a-z0-9_\-]/gi, '')}/${name.replace(/[/\\]/g, '_')}`;
-        if (tabs.some((t) => t.path === path)) {
+        if (tabs.some((t) => pathKey(t.path) === pathKey(path))) {
           toast('That file is already open. Choose a different name.', 'error');
           return;
         }
@@ -202,9 +207,9 @@ export default function App() {
         return;
       }
 
-      pendingSaves.current.set(tab.id, path);
-      pendingOpens.current.delete(path);
-      await fsOp({ op: 'write', path, body: code });
+      pendingSaves.current.set(tab.id, pathKey(path));
+      pendingOpens.current.delete(pathKey(path));
+      await fsOp({ op: tab.savedCode === null ? 'create' : 'write', path, body: code });
       dispatch({ type: 'saved', id: tab.id, path, code, saveAs });
       toast(`Saved ${path}`, 'info');
       log('ok', `saved ${path}`);
@@ -218,22 +223,32 @@ export default function App() {
   }, [activeTabObj, code, isPathBusy, log, refreshLibrary, tabs, toast]);
 
   async function renameFile(from, to) {
-    if (tabs.some((t) => t.path === to)) {
+    if (tabs.some((t) => pathKey(t.path) === pathKey(to) && pathKey(t.path) !== pathKey(from))) {
       throw new Error('That file is already open. Choose a different name.');
     }
     if (isPathBusy(from) || isPathBusy(to)) {
       throw new Error('Wait for the file operation to finish before renaming it.');
     }
 
-    pendingRenames.current.add(from);
-    pendingRenames.current.add(to);
+    await mutateFile(from, to);
+  }
+
+  async function deleteFile(path) {
+    if (isPathBusy(path)) throw new Error('Wait for the file operation to finish before deleting it.');
+    await mutateFile(path);
+  }
+
+  async function mutateFile(from, to) {
+    const keys = [from, to].filter(Boolean).map(pathKey);
+    for (const key of keys) pendingMutations.current.add(key);
     try {
-      await fsOp({ op: 'rename', path: from, to });
-      pendingOpens.current.delete(from);
-      dispatch({ type: 'renamed', from, to });
+      await fsOp({ op: to ? 'rename' : 'delete', path: from, to });
+      pendingOpens.current.delete(pathKey(from));
+      dispatch(to
+        ? { type: 'renamed', from, to }
+        : { type: 'deleted', path: from, fallback: initialTabs() });
     } finally {
-      pendingRenames.current.delete(from);
-      pendingRenames.current.delete(to);
+      for (const key of keys) pendingMutations.current.delete(key);
     }
   }
 
@@ -313,6 +328,7 @@ export default function App() {
                 activePath={activeTabObj?.path}
                 onOpen={openFile}
                 onRename={renameFile}
+                onDelete={deleteFile}
                 onRefresh={refreshLibrary}
                 onToast={toast}
               />

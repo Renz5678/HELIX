@@ -77,7 +77,8 @@ static Token scan_identifier_or_keyword(Lexer *lexer) {
     }
 
     size_t len = lexer->cursor - start_pos;
-    char *buf = (char *)malloc(len + 1);
+    char stack_buf[64];
+    char *buf = (len < sizeof(stack_buf)) ? stack_buf : (char *)malloc(len + 1);
     if (!buf) {
         return token_create(TOKEN_ERROR, "Out of memory", start_line, start_col);
     }
@@ -88,7 +89,9 @@ static Token scan_identifier_or_keyword(Lexer *lexer) {
     keywords_lookup(buf, &type);
 
     Token tok = token_create(type, buf, start_line, start_col);
-    free(buf);
+    if (buf != stack_buf) {
+        free(buf);
+    }
     return tok;
 }
 
@@ -357,13 +360,20 @@ static Token lexer_next_raw(Lexer *lexer) {
 
         default: {
             char lexeme[8] = {c, '\0'};
-            unsigned char lead=(unsigned char)c;
-            if(lead>=0xC2&&lead<=0xF4){
-                size_t width=lead<0xE0?2:lead<0xF0?3:4;
-                size_t i=1;while(i<width&&((unsigned char)peek_char(lexer)&0xC0)==0x80)lexeme[i++]=advance_char(lexer);
-                lexeme[i]=0;
-                if(i!=width)snprintf(lexeme,sizeof lexeme,"\\x%02X",lead);
-            }else if(lead>=128||lead==0)snprintf(lexeme,sizeof lexeme,"\\x%02X",lead);
+            unsigned char lead = (unsigned char)c;
+            if (lead >= 0xC2 && lead <= 0xF4) {
+                size_t width = (lead < 0xE0) ? 2 : (lead < 0xF0) ? 3 : 4;
+                size_t i = 1;
+                while (i < width && ((unsigned char)peek_char(lexer) & 0xC0) == 0x80) {
+                    lexeme[i++] = advance_char(lexer);
+                }
+                lexeme[i] = '\0';
+                if (i != width) {
+                    snprintf(lexeme, sizeof(lexeme), "\\x%02X", lead);
+                }
+            } else if (lead >= 128 || lead == 0) {
+                snprintf(lexeme, sizeof(lexeme), "\\x%02X", lead);
+            }
             if (lexer->diag) {
                 diag_report(lexer->diag, DIAG_LEXICAL_ERROR, start_line, start_col,
                             "Unrecognized character '%s' (0x%02X)", lexeme, (unsigned char)c);

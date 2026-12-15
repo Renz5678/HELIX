@@ -81,6 +81,9 @@ void diag_report(DiagnosticEngine *e, DiagnosticKind kind, size_t line, size_t c
     } else if (kind == DIAG_SYNTAX_ERROR) {
         e->syntax_errors++;
         label = "Syntax Error";
+    } else if (kind == DIAG_SEMANTIC_ERROR) {
+        e->semantic_errors++;
+        label = "Semantic Error";
     } else
         e->warnings++;
     char message[1024];
@@ -144,5 +147,5 @@ void diag_report(DiagnosticEngine *e, DiagnosticKind kind, size_t line, size_t c
 }
 
 bool diag_has_errors(const DiagnosticEngine *e) {
-    return e && (e->lexical_errors || e->syntax_errors || e->allocation_failed);
+    return e && (e->lexical_errors || e->syntax_errors || e->semantic_errors || e->allocation_failed);
 }

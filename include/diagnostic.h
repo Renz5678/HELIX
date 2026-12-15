@@ -6,7 +6,12 @@
 #include <stddef.h>
 #include <stdio.h>
 
-typedef enum { DIAG_LEXICAL_ERROR, DIAG_SYNTAX_ERROR, DIAG_WARNING } DiagnosticKind;
+typedef enum {
+    DIAG_LEXICAL_ERROR,
+    DIAG_SYNTAX_ERROR,
+    DIAG_SEMANTIC_ERROR,
+    DIAG_WARNING
+} DiagnosticKind;
 
 /** Maximum stored length (including NUL) for a recorded diagnostic message. */
 #define DIAG_MESSAGE_MAX 256
@@ -37,6 +42,7 @@ typedef struct {
     const SourceBuffer *source;
     size_t lexical_errors;
     size_t syntax_errors;
+    size_t semantic_errors;
     size_t warnings;
     FILE *out_stream;
     /* Structured record of every reported diagnostic (owned; freed by diag_free). */
@@ -72,10 +78,8 @@ void diag_report(DiagnosticEngine *engine, DiagnosticKind kind, size_t line, siz
                  const char *fmt, ...);
 
 /**
- * Returns true if any lexical or syntax errors were reported.
+ * Returns true if any lexical, syntax, or semantic errors were reported.
  */
-void diag_free(DiagnosticEngine *engine);
-
 bool diag_has_errors(const DiagnosticEngine *engine);
 
 #endif /* HELIX_DIAGNOSTIC_H */

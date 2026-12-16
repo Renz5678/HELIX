@@ -574,8 +574,13 @@ static void handle_client(SOCKET c) {
                 else { status = "500 Internal Server Error";
                        resp = "{\"ok\":false,\"error\":\"mkdir failed\"}"; }
             } else {
-                FILE *f = fopen(rel, "wb");
-                if (!f) {
+                /* C11 exclusive creation avoids a race between checking and opening. */
+                bool creating = strcmp(op, "create") == 0;
+                FILE *f = fopen(rel, creating ? "wbx" : "wb");
+                if (!f && creating && errno == EEXIST) {
+                    status = "409 Conflict";
+                    resp = "{\"ok\":false,\"error\":\"file already exists\"}";
+                } else if (!f) {
                     status = "500 Internal Server Error";
                     resp = "{\"ok\":false,\"error\":\"cannot create file\"}";
                 } else {

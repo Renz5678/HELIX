@@ -326,12 +326,10 @@ static bool query_param(const char *url, const char *name, char *out, size_t out
     while (*s) {
         if (strncmp(s, name, nlen) == 0 && s[nlen] == '=') {
             const char *v = s + nlen + 1;
-            size_t i = 0;
-            while (v[i] && v[i] != '&' && i + 1 < outcap) {
-                out[i] = v[i];
-                i++;
-            }
-            out[i] = '\0';
+            size_t len = strcspn(v, "&");
+            if (len >= outcap) return false;
+            memcpy(out, v, len);
+            out[len] = '\0';
             url_decode(out);
             return true;
         }
@@ -373,6 +371,11 @@ static void send_json(SOCKET s, const char *status, const char *json, size_t len
     send_response(s, status, "application/json; charset=utf-8", json, len);
 }
 
+static void send_uri_too_long(SOCKET c) {
+    const char msg[] = "{\"ok\":false,\"error\":\"request URL too long\"}";
+    send_json(c, "414 URI Too Long", msg, sizeof(msg) - 1);
+}
+
 /* Serve a static file under STATIC_ROOT (the built React front-end).
  * Rejects any path with ".." or backslashes before touching the disk. */
 static void serve_static(SOCKET c, const char *url_path) {
@@ -382,7 +385,10 @@ static void serve_static(SOCKET c, const char *url_path) {
         return;
     }
     char file[512];
-    snprintf(file, sizeof(file), "%s%s", STATIC_ROOT, url_path);
+    if (snprintf(file, sizeof(file), "%s%s", STATIC_ROOT, url_path) >= (int)sizeof(file)) {
+        send_uri_too_long(c);
+        return;
+    }
     size_t len = 0;
     char *content = read_file_all(file, &len);
     if (!content) {
@@ -455,10 +461,16 @@ static void handle_client(SOCKET c) {
     if (got <= 0) { free(req); return; }
 
     char method[8] = {0};
-    char path[256] = {0};
-    if (sscanf(req, "%7s %255s", method, path) != 2) {
+    /* A rename request can contain two percent-encoded workspace paths. */
+    char path[2048] = {0};
+    char separator;
+    if (sscanf(req, "%7s %2047s%c", method, path, &separator) != 3) {
         send_response(c, "400 Bad Request", "text/plain; charset=utf-8",
                       "Bad request", 11);
+        free(req); return;
+    }
+    if (!isspace((unsigned char)separator)) {
+        send_uri_too_long(c);
         free(req); return;
     }
 
@@ -486,7 +498,7 @@ static void handle_client(SOCKET c) {
         send_response(c, "204 No Content", "text/plain", "", 0);
     } else if (strcmp(method, "GET") == 0 && strncmp(path, "/api/", 5) != 0) {
         /* Static asset from the built front-end (gui/dist/assets/..., etc.) */
-        char clean[256];
+        char clean[sizeof(path)];
         snprintf(clean, sizeof(clean), "%s", path);
         char *q = strchr(clean, '?');
         if (q) *q = '\0'; /* drop query string */

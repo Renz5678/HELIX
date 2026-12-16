@@ -1,0 +1,27 @@
+# Showcase (Error #4): Stage 3 Semantic & Scope Analyzer
+# Passes Stage 1 (Lexical) and Stage 2 (Syntactic/AST) with 0 errors,
+# then triggers Stage 3 semantic diagnostics: duplicate declaration,
+# string arithmetic, undeclared identifier, unsupported runtime duration
+# unit warning ('weeks'), and duplicate rule declaration.
+rule SemanticShowcase:
+    intent: "Valid syntax that fails Stage 3 static semantic validation"
+    source glucose_data
+
+    let threshold := 180
+    let threshold := 200
+    let bad_sum := "high" + 10
+    let old_reading := latest Observation where value > 100 within 2 weeks before now
+
+    when glucose_data.latest > unknown_limit:
+    then:
+        alert: "Triggers undeclared identifier error"
+    end when
+end rule
+
+rule SemanticShowcase:
+    source glucose_data
+    when glucose_data.latest > 250:
+    then:
+        alert: "Triggers duplicate rule name error"
+    end when
+end rule

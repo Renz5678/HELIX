@@ -1,0 +1,15 @@
+# Demonstrates Stage 3 (Semantic Analysis) catching errors after Stages 1 & 2 pass
+rule SemanticDemo:
+    source glucose_data
+    let threshold := 180
+    let threshold := 200
+    let bad_sum := "high" + 10
+    when glucose_data.latest > unknown_limit:
+    then:
+        alert: "Glucose Alert"
+    end when
+end rule
+
+rule SemanticDemo:
+    let x := 1
+end rule

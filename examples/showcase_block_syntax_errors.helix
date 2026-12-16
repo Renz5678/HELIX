@@ -1,0 +1,21 @@
+# Showcase (Error #2): Block-Descriptor Syntax & Panic-Mode Recovery
+# Demonstrates: explicit block-terminator checks (mismatched 'end bind',
+# unknown 'end loop', missing descriptor) and cross-rule panic-mode recovery.
+rule BlockTerminatorDemo:
+    source glucose_data
+    let threshold := 250
+
+    when glucose_data.latest > threshold:
+    then:
+        alert: "Mismatched terminator below"
+    end bind
+end loop
+
+rule RecoveredValidRule:
+    source glucose_data
+    let safe_limit := 200
+    when glucose_data.latest > safe_limit:
+    then:
+        alert: "Parser cleanly recovered and validated this rule"
+    end when
+end rule

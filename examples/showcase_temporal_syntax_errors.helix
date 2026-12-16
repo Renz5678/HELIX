@@ -1,0 +1,14 @@
+# Showcase (Error #3): Temporal Query & Expression Syntax Validation
+# Demonstrates: HELIX-specific temporal grammar diagnostics for 'latest',
+# 'where', 'within', time units, and 'before now' temporal anchors.
+rule TemporalSyntaxErrors:
+    source glucose_data
+
+    let q1 := latest Observation within 24 hours before now
+    let q2 := latest Observation where value > 200 within 24 lightyears before now
+    let q3 := latest Observation where value > 200 within 24 hours before yesterday
+
+    when glucose_data.latest > then
+        alert: "Incomplete comparison expression"
+    end when
+end rule

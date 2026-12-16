@@ -857,9 +857,13 @@ char *evaluator_run(const char *source, const char *tables) {
         goto finish_no_source;
     }
     diag_init(&diag, &input, NULL);
+
+    /* === STAGE 1: LEXICAL ANALYSIS (SourceBuffer -> TokenList) === */
     Lexer lexer;
     lexer_init(&lexer, &input, &diag);
     bool lexed = lexer_tokenize_all(&lexer, &tokens);
+
+    /* === STAGE 2: SYNTACTIC ANALYSIS & AST CONSTRUCTION (TokenList -> AstProgram) === */
     Parser parser;
     parser_init(&parser, &tokens, &diag);
     program = parser_build_ast(&parser);
@@ -883,7 +887,7 @@ char *evaluator_run(const char *source, const char *tables) {
         diagnostic(&c, "data", "INVALID_DATA", store->error, NULL);
         goto finish;
     }
-    /* Validate every executable branch before any patient executes. */
+    /* === STAGE 3: DATA-BOUND SEMANTIC VALIDATION (all branches checked before execution) === */
     for (size_t r = 0; r < program->root->count; r++) {
         c.count = 0;
         c.validating = true;
@@ -899,6 +903,8 @@ char *evaluator_run(const char *source, const char *tables) {
     c.validating = false;
     if (c.failed)
         goto finish;
+
+    /* === STAGE 4: PER-PATIENT EVALUATION (3-valued clinical rule execution) === */
     for (size_t r = 0; r < program->root->count; r++) {
         AstNode *rule = program->root->children[r];
         c.count = 0;

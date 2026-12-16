@@ -5,3 +5,12 @@ rule DiagnosticDemo:
         alert: "Broken condition"
     end when
 end rule
+
+rule RecoveredFollowUpRule:
+    source glucose_data
+    let threshold := 250
+    when glucose_data.latest > threshold:
+    then:
+        alert: "Recovered and validated after prior rule errors"
+    end when
+end rule

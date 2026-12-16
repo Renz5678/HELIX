@@ -289,31 +289,37 @@ static void collect_dir(const char *real_dir, const char *display_dir,
     closedir(d);
 }
 
-/* Minimal %XX URL decoding in place. */
-static void url_decode(char *s) {
+/* Minimal %XX URL decoding in place. Rejects malformed escapes and %00. */
+static bool url_decode(char *s) {
     char *o = s;
     while (*s) {
-        if (*s == '%' && s[1] && s[2]) {
+        if (*s == '%') {
+            if (!isxdigit((unsigned char)s[1]) || !isxdigit((unsigned char)s[2]))
+                return false;
             char hex[3] = { s[1], s[2], '\0' };
-            *o++ = (char)strtol(hex, NULL, 16);
+            long val = strtol(hex, NULL, 16);
+            if (val == 0)
+                return false;
+            *o++ = (char)val;
             s += 3;
         } else {
             *o++ = *s++;
         }
     }
     *o = '\0';
+    return true;
 }
 
 /* Only paths inside these project folders may be read. */
 static bool is_safe_module_path(const char *p) {
-    if (strstr(p, "..")) return false;
+    if (strstr(p, "..") || strchr(p, '\\')) return false;
     return strncmp(p, "examples/", 9) == 0 || strncmp(p, "tests/", 6) == 0 ||
            strncmp(p, "workspace/", 10) == 0;
 }
 
 /* Filesystem mutations are confined to the user workspace. */
 static bool is_safe_write_path(const char *p) {
-    if (strstr(p, "..")) return false;
+    if (strstr(p, "..") || strchr(p, '\\')) return false;
     return strncmp(p, "workspace/", 10) == 0;
 }
 
@@ -326,13 +332,14 @@ static bool query_param(const char *url, const char *name, char *out, size_t out
     while (*s) {
         if (strncmp(s, name, nlen) == 0 && s[nlen] == '=') {
             const char *v = s + nlen + 1;
-            size_t i = 0;
-            while (v[i] && v[i] != '&' && i + 1 < outcap) {
-                out[i] = v[i];
-                i++;
+            size_t len = strcspn(v, "&");
+            if (len >= outcap) return false;
+            memcpy(out, v, len);
+            out[len] = '\0';
+            if (!url_decode(out)) {
+                out[0] = '\0';
+                return false;
             }
-            out[i] = '\0';
-            url_decode(out);
             return true;
         }
         while (*s && *s != '&') s++;
@@ -373,6 +380,29 @@ static void send_json(SOCKET s, const char *status, const char *json, size_t len
     send_response(s, status, "application/json; charset=utf-8", json, len);
 }
 
+static void send_uri_too_long(SOCKET c) {
+    const char msg[] = "{\"ok\":false,\"error\":\"request URL too long\"}";
+    send_json(c, "414 URI Too Long", msg, sizeof(msg) - 1);
+}
+
+/* Serve the built front-end HTML from the first available index candidate. */
+static void serve_index(SOCKET c) {
+    size_t html_len = 0;
+    char *html = NULL;
+    const char *candidates[] = INDEX_CANDIDATES;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]) && !html; i++) {
+        html = read_file_all(candidates[i], &html_len);
+    }
+    if (html) {
+        send_response(c, "200 OK", "text/html; charset=utf-8", html, html_len);
+        free(html);
+    } else {
+        const char *msg = "Front-end not built - run 'mingw32-make web' from the project root";
+        send_response(c, "500 Internal Server Error", "text/plain; charset=utf-8",
+                      msg, strlen(msg));
+    }
+}
+
 /* Serve a static file under STATIC_ROOT (the built React front-end).
  * Rejects any path with ".." or backslashes before touching the disk. */
 static void serve_static(SOCKET c, const char *url_path) {
@@ -382,7 +412,10 @@ static void serve_static(SOCKET c, const char *url_path) {
         return;
     }
     char file[512];
-    snprintf(file, sizeof(file), "%s%s", STATIC_ROOT, url_path);
+    if (snprintf(file, sizeof(file), "%s%s", STATIC_ROOT, url_path) >= (int)sizeof(file)) {
+        send_uri_too_long(c);
+        return;
+    }
     size_t len = 0;
     char *content = read_file_all(file, &len);
     if (!content) {
@@ -447,6 +480,7 @@ static long read_request(SOCKET c, char *buf, size_t cap) {
 /* Request handling                                                    */
 /* ------------------------------------------------------------------ */
 static void handle_client(SOCKET c) {
+    static const char invalid_module_path[] = "Invalid module path";
     char *req = (char *)malloc(REQUEST_CAP + 1);
     if (!req) return;
 
@@ -454,10 +488,16 @@ static void handle_client(SOCKET c) {
     if (got <= 0) { free(req); return; }
 
     char method[8] = {0};
-    char path[256] = {0};
-    if (sscanf(req, "%7s %255s", method, path) != 2) {
+    /* A rename request can contain two percent-encoded workspace paths. */
+    char path[2048] = {0};
+    char separator;
+    if (sscanf(req, "%7s %2047s%c", method, path, &separator) != 3) {
         send_response(c, "400 Bad Request", "text/plain; charset=utf-8",
                       "Bad request", 11);
+        free(req); return;
+    }
+    if (!isspace((unsigned char)separator)) {
+        send_uri_too_long(c);
         free(req); return;
     }
 
@@ -467,49 +507,23 @@ static void handle_client(SOCKET c) {
 
     if (strcmp(method, "GET") == 0 &&
         (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0)) {
-        size_t html_len = 0;
-        char *html = NULL;
-        const char *candidates[] = INDEX_CANDIDATES;
-        for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]) && !html; i++) {
-            html = read_file_all(candidates[i], &html_len);
-        }
-        if (html) {
-            send_response(c, "200 OK", "text/html; charset=utf-8", html, html_len);
-            free(html);
-        } else {
-            const char *msg = "gui/index.html not found - run from the project root";
-            send_response(c, "500 Internal Server Error", "text/plain; charset=utf-8",
-                          msg, strlen(msg));
-        }
+        serve_index(c);
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/favicon.ico") == 0) {
         send_response(c, "204 No Content", "text/plain", "", 0);
     } else if (strcmp(method, "GET") == 0 && strncmp(path, "/api/", 5) != 0) {
         /* Static asset from the built front-end (gui/dist/assets/..., etc.) */
-        char clean[256];
+        char clean[sizeof(path)];
         snprintf(clean, sizeof(clean), "%s", path);
         char *q = strchr(clean, '?');
         if (q) *q = '\0'; /* drop query string */
-        if (strcmp(clean, "/index.html") == 0) {
-            /* fall through to the index handler below via serve_static root */
-            size_t html_len = 0;
-            char *html = NULL;
-            const char *candidates[] = INDEX_CANDIDATES;
-            for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]) && !html; i++) {
-                html = read_file_all(candidates[i], &html_len);
-            }
-            if (html) {
-                send_response(c, "200 OK", "text/html; charset=utf-8", html, html_len);
-                free(html);
-            } else {
-                const char *msg = "Front-end not built - run 'mingw32-make web'";
-                send_response(c, "500 Internal Server Error", "text/plain; charset=utf-8",
-                              msg, strlen(msg));
-            }
+        if (strcmp(clean, "/") == 0 || strcmp(clean, "/index.html") == 0) {
+            serve_index(c);
         } else {
             serve_static(c, clean);
         }
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/health") == 0) {
-        send_json(c, "200 OK", "{\"ok\":true}", 12);
+        const char *health = "{\"ok\":true}";
+        send_json(c, "200 OK", health, strlen(health));
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/library") == 0) {
         Buf b = {NULL, 0, 0};
         if (buf_init(&b, 2048)) {
@@ -557,7 +571,7 @@ static void handle_client(SOCKET c) {
         } else if (strcmp(op, "mkdir") == 0) {
             /* Only direct children of workspace/ */
             const char *leaf = rel + 10;
-            if (!leaf[0] || strchr(leaf, '/') || strstr(rel, "..")) {
+            if (!leaf[0] || strchr(leaf, '/') || strchr(leaf, '\\') || strstr(rel, "..")) {
                 status = "400 Bad Request";
                 resp = "{\"ok\":false,\"error\":\"invalid folder name\"}";
             } else if (_mkdir(rel) == 0 || errno == EEXIST) {
@@ -572,14 +586,24 @@ static void handle_client(SOCKET c) {
                 else { status = "500 Internal Server Error";
                        resp = "{\"ok\":false,\"error\":\"mkdir failed\"}"; }
             } else {
-                FILE *f = fopen(rel, "wb");
-                if (!f) {
+                /* C11 exclusive creation avoids a race between checking and opening. */
+                bool creating = strcmp(op, "create") == 0;
+                FILE *f = fopen(rel, creating ? "wbx" : "wb");
+                if (!f && creating && errno == EEXIST) {
+                    status = "409 Conflict";
+                    resp = "{\"ok\":false,\"error\":\"file already exists\"}";
+                } else if (!f) {
                     status = "500 Internal Server Error";
                     resp = "{\"ok\":false,\"error\":\"cannot create file\"}";
                 } else {
-                    if (body_len > 0) fwrite(body, 1, body_len, f);
-                    fclose(f);
-                    resp = "{\"ok\":true}";
+                    bool write_ok = (body_len == 0 || fwrite(body, 1, body_len, f) == body_len);
+                    bool close_ok = (fclose(f) == 0);
+                    if (!write_ok || !close_ok) {
+                        status = "500 Internal Server Error";
+                        resp = "{\"ok\":false,\"error\":\"write failed\"}";
+                    } else {
+                        resp = "{\"ok\":true}";
+                    }
                 }
             }
         } else if (strcmp(op, "rename") == 0) {
@@ -606,15 +630,10 @@ static void handle_client(SOCKET c) {
         send_json(c, status, resp, strlen(resp));
     } else if (strcmp(method, "GET") == 0 &&
                strncmp(path, "/api/library/file?", 18) == 0) {
-        const char *q = strstr(path, "path=");
         char rel[512] = {0};
-        if (q) {
-            snprintf(rel, sizeof(rel), "%s", q + 5);
-            url_decode(rel);
-        }
-        if (!rel[0] || !is_safe_module_path(rel)) {
+        if (!query_param(path, "path", rel, sizeof(rel)) || !is_safe_module_path(rel)) {
             send_response(c, "403 Forbidden", "text/plain; charset=utf-8",
-                          "Invalid module path", 18);
+                          invalid_module_path, sizeof(invalid_module_path) - 1);
         } else {
             size_t len = 0;
             char *content = read_file_all(rel, &len);

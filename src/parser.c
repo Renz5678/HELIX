@@ -5,8 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int s_where_depth = 0;
-
 void parser_init(Parser *parser, const TokenList *tokens, DiagnosticEngine *diag) {
     if (!parser)
         return;
@@ -14,22 +12,22 @@ void parser_init(Parser *parser, const TokenList *tokens, DiagnosticEngine *diag
     parser->current = 0;
     parser->diag = diag;
     parser->panic_mode = false;
-    s_where_depth = 0;
     parser->ast = NULL;
     parser->parent = NULL;
     parser->depth = 0;
+    parser->where_depth = 0;
 }
 
 static Token peek_tok(const Parser *parser) {
     if (!parser->tokens || parser->current >= parser->tokens->count) {
-        return token_create(TOKEN_EOF, "", 0, 0);
+        return (Token){ .type = TOKEN_EOF, .lexeme = "" };
     }
     return parser->tokens->items[parser->current];
 }
 
 static Token previous_tok(const Parser *parser) {
     if (!parser->tokens || parser->current == 0) {
-        return token_create(TOKEN_EOF, "", 0, 0);
+        return (Token){ .type = TOKEN_EOF, .lexeme = "" };
     }
     return parser->tokens->items[parser->current - 1];
 }
@@ -85,7 +83,12 @@ static bool consume_tok(Parser *parser, TokenType type, const char *msg) {
         advance_tok(parser);
         return true;
     }
-    error_at_current(parser, "%s. Got '%s'", msg, peek_tok(parser).lexeme);
+    Token got = peek_tok(parser);
+    if (got.type == TOKEN_EOF) {
+        error_at_current(parser, "%s. Got end of file", msg);
+    } else {
+        error_at_current(parser, "%s. Got '%s'", msg, got.lexeme);
+    }
     return false;
 }
 
@@ -147,7 +150,7 @@ static bool consume_block_end(Parser *parser, TokenType expected_kw, const char 
 /* Panic-mode synchronization to recover from syntax errors */
 static void synchronize(Parser *parser) {
     parser->panic_mode = false;
-    s_where_depth = 0;
+    parser->where_depth = 0;
 
     if (!is_at_end(parser)) {
         advance_tok(parser);
@@ -212,699 +215,81 @@ static bool parse_within_clause(Parser *parser);
 static bool parse_duration_expr(Parser *parser);
 static bool parse_argument_list(Parser *parser);
 
-static bool impl_parse_primary_expr(Parser *parser);
-static bool parse_primary_expr(Parser *parser) {
-    if (++parser->depth > 256) {
+/* Shared AST-node & recursion-depth wrapper so validation and AST building use one path. */
+static bool parse_ast_node(Parser *parser, AstKind kind, bool check_depth,
+                           bool (*impl)(Parser *)) {
+    if (check_depth && ++parser->depth > PARSER_MAX_DEPTH) {
         --parser->depth;
         error_at_current(parser, "Parser nesting limit exceeded");
         return false;
     }
     AstNode *parent = parser->parent, *node = NULL;
     if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_PRIMARY, parser->current);
+        node = ast_node_new(parser->ast, kind, parser->current);
         if (!node || !ast_append(parent, node)) {
             ast_node_free(node);
             parser->ast->failed = true;
-            --parser->depth;
+            if (check_depth)
+                --parser->depth;
             return false;
         }
         parser->parent = node;
     }
-    bool ok = impl_parse_primary_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_argument_list(Parser *parser);
-static bool parse_argument_list(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_ARGUMENTS, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_argument_list(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_postfix_expr(Parser *parser);
-static bool parse_postfix_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_POSTFIX, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_postfix_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_neg_expr(Parser *parser);
-static bool parse_neg_expr(Parser *parser) {
-    if (!check_tok(parser, TOKEN_MINUS))
-        return parse_postfix_expr(parser);
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_UNARY, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_neg_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_mul_expr(Parser *parser);
-static bool parse_mul_expr(Parser *parser) {
-    /* Iterative precedence tier; recursive operands enforce the nesting limit. */
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_MUL, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_mul_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    return ok;
-}
-static bool impl_parse_add_expr(Parser *parser);
-static bool parse_add_expr(Parser *parser) {
-    /* Iterative precedence tier; recursive operands enforce the nesting limit. */
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_ADD, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_add_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    return ok;
-}
-static bool impl_parse_comparison_expr(Parser *parser);
-static bool parse_comparison_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_COMPARISON, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_comparison_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_unary_expr(Parser *parser);
-static bool parse_unary_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_UNARY, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_unary_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_and_expr(Parser *parser);
-static bool parse_and_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_AND, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_and_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_or_expr(Parser *parser);
-static bool parse_or_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_OR, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_or_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_expression(Parser *parser);
-static bool parse_expression(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_EXPRESSION, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_expression(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_where_clause(Parser *parser);
-static bool parse_where_clause(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_WHERE, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_where_clause(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_duration_expr(Parser *parser);
-static bool parse_duration_expr(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_DURATION, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_duration_expr(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_within_clause(Parser *parser);
-static bool parse_within_clause(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_WITHIN, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_within_clause(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_intent_decl(Parser *parser);
-static bool parse_intent_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_INTENT, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_intent_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_schedule_decl(Parser *parser);
-static bool parse_schedule_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_SCHEDULE, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_schedule_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_terminology_decl(Parser *parser);
-static bool parse_terminology_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_TERMINOLOGY, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_terminology_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_site_decl(Parser *parser);
-static bool parse_site_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_SITE, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_site_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_source_decl(Parser *parser);
-static bool parse_source_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_SOURCE, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_source_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_bind_decl(Parser *parser);
-static bool parse_bind_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_BIND, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_bind_decl(parser);
+    bool ok = impl(parser);
     if (node) {
-        if (node->count > 0 && node->children[0]->kind == AST_SITE)
+        if (kind == AST_BIND && node->count > 0 && node->children[0]->kind == AST_SITE)
             node->kind = AST_SITE;
         node->end = parser->current;
     }
     parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_let_decl(Parser *parser);
-static bool parse_let_decl(Parser *parser) {
-    if (++parser->depth > 256) {
+    if (check_depth)
         --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_LET, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_let_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
     return ok;
 }
-static bool impl_parse_alert_stmt(Parser *parser);
-static bool parse_alert_stmt(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
+
+#define DEFINE_AST_WRAPPER(name, kind, check_depth)             \
+    static bool impl_##name(Parser *parser);                    \
+    static bool name(Parser *parser) {                          \
+        return parse_ast_node(parser, kind, check_depth, impl_##name); \
     }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_ALERT, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_alert_stmt(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
+
+DEFINE_AST_WRAPPER(parse_primary_expr, AST_PRIMARY, true)
+DEFINE_AST_WRAPPER(parse_argument_list, AST_ARGUMENTS, true)
+DEFINE_AST_WRAPPER(parse_postfix_expr, AST_POSTFIX, true)
+
+static bool impl_parse_neg_expr(Parser *parser);
+static bool parse_neg_expr(Parser *parser) {
+    if (!check_tok(parser, TOKEN_MINUS))
+        return parse_postfix_expr(parser);
+    return parse_ast_node(parser, AST_UNARY, true, impl_parse_neg_expr);
 }
-static bool impl_parse_suppress_stmt(Parser *parser);
-static bool parse_suppress_stmt(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_SUPPRESS, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_suppress_stmt(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_action_stmt(Parser *parser);
-static bool parse_action_stmt(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_ACTION, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_action_stmt(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_statement_in_branch(Parser *parser);
-static bool parse_statement_in_branch(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_BRANCH_STMT, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_statement_in_branch(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_when_stmt(Parser *parser);
-static bool parse_when_stmt(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_WHEN, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_when_stmt(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_rule_element(Parser *parser);
-static bool parse_rule_element(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_BRANCH_STMT, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_rule_element(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
-static bool impl_parse_rule_decl(Parser *parser);
-static bool parse_rule_decl(Parser *parser) {
-    if (++parser->depth > 256) {
-        --parser->depth;
-        error_at_current(parser, "Parser nesting limit exceeded");
-        return false;
-    }
-    AstNode *parent = parser->parent, *node = NULL;
-    if (parser->ast) {
-        node = ast_node_new(parser->ast, AST_RULE, parser->current);
-        if (!node || !ast_append(parent, node)) {
-            ast_node_free(node);
-            parser->ast->failed = true;
-            --parser->depth;
-            return false;
-        }
-        parser->parent = node;
-    }
-    bool ok = impl_parse_rule_decl(parser);
-    if (node)
-        node->end = parser->current;
-    parser->parent = parent;
-    --parser->depth;
-    return ok;
-}
+
+/* Iterative precedence tiers; recursive operands enforce PARSER_MAX_DEPTH. */
+DEFINE_AST_WRAPPER(parse_mul_expr, AST_MUL, false)
+DEFINE_AST_WRAPPER(parse_add_expr, AST_ADD, false)
+DEFINE_AST_WRAPPER(parse_comparison_expr, AST_COMPARISON, true)
+DEFINE_AST_WRAPPER(parse_unary_expr, AST_UNARY, true)
+DEFINE_AST_WRAPPER(parse_and_expr, AST_AND, true)
+DEFINE_AST_WRAPPER(parse_or_expr, AST_OR, true)
+DEFINE_AST_WRAPPER(parse_expression, AST_EXPRESSION, true)
+DEFINE_AST_WRAPPER(parse_where_clause, AST_WHERE, true)
+DEFINE_AST_WRAPPER(parse_duration_expr, AST_DURATION, true)
+DEFINE_AST_WRAPPER(parse_within_clause, AST_WITHIN, true)
+DEFINE_AST_WRAPPER(parse_intent_decl, AST_INTENT, true)
+DEFINE_AST_WRAPPER(parse_schedule_decl, AST_SCHEDULE, true)
+DEFINE_AST_WRAPPER(parse_terminology_decl, AST_TERMINOLOGY, true)
+DEFINE_AST_WRAPPER(parse_site_decl, AST_SITE, true)
+DEFINE_AST_WRAPPER(parse_source_decl, AST_SOURCE, true)
+DEFINE_AST_WRAPPER(parse_bind_decl, AST_BIND, true)
+DEFINE_AST_WRAPPER(parse_let_decl, AST_LET, true)
+DEFINE_AST_WRAPPER(parse_alert_stmt, AST_ALERT, true)
+DEFINE_AST_WRAPPER(parse_suppress_stmt, AST_SUPPRESS, true)
+DEFINE_AST_WRAPPER(parse_action_stmt, AST_ACTION, true)
+DEFINE_AST_WRAPPER(parse_statement_in_branch, AST_BRANCH_STMT, true)
+DEFINE_AST_WRAPPER(parse_when_stmt, AST_WHEN, true)
+DEFINE_AST_WRAPPER(parse_rule_element, AST_BRANCH_STMT, true)
+DEFINE_AST_WRAPPER(parse_rule_decl, AST_RULE, true)
+#undef DEFINE_AST_WRAPPER
 /* --- Expression Parsing --- */
 
 static bool impl_parse_primary_expr(Parser *parser) {
@@ -929,6 +314,11 @@ static bool impl_parse_primary_expr(Parser *parser) {
         if (!consume_tok(parser, TOKEN_RPAREN, "Expected ')' after grouped expression")) {
             return false;
         }
+        return true;
+    }
+
+    if (match_tok(parser, TOKEN_ERROR)) {
+        /* Lexical error already reported in Stage 1; avoid duplicate syntax cascade. */
         return true;
     }
 
@@ -1037,7 +427,7 @@ static bool impl_parse_comparison_expr(Parser *parser) {
         }
     }
 
-    if (s_where_depth == 0) {
+    if (parser->where_depth == 0) {
         if (check_tok(parser, TOKEN_KW_WHERE)) {
             if (!parse_where_clause(parser)) return false;
         }
@@ -1088,9 +478,9 @@ static bool impl_parse_where_clause(Parser *parser) {
         error_at_current(parser, "Expected condition after 'where'");
         return false;
     }
-    s_where_depth++;
+    parser->where_depth++;
     bool ok = parse_expression(parser);
-    s_where_depth--;
+    parser->where_depth--;
     return ok;
 }
 
@@ -1239,25 +629,6 @@ static bool impl_parse_terminology_decl(Parser *parser) {
     if (!consume_tok(parser, TOKEN_IDENTIFIER,
                      "Expected terminology concept or system name (e.g. potassium, LOINC, SNOMED)")) {
         return false;
-    }
-    if (match_tok(parser, TOKEN_ARROW)) {
-        if (!consume_tok(parser, TOKEN_IDENTIFIER,
-                         "Expected terminology system name after '->' (e.g. LOINC, SNOMED)")) {
-            return false;
-        }
-        if (!parse_terminology_selector(parser))
-            return false;
-        while (check_tok(parser, TOKEN_IDENTIFIER) && peek_next_tok(parser).type == TOKEN_ARROW) {
-            advance_tok(parser); /* Consume local concept identifier */
-            advance_tok(parser); /* Consume '->' */
-            if (!consume_tok(parser, TOKEN_IDENTIFIER,
-                             "Expected terminology system name after '->' (e.g. LOINC, SNOMED)")) {
-                return false;
-            }
-            if (!parse_terminology_selector(parser))
-                return false;
-        }
-        return true;
     }
     if (!parse_terminology_selector(parser))
         return false;
@@ -1605,7 +976,13 @@ bool parser_parse(Parser *parser) {
         } else {
             error_at_current(parser, "Expected 'rule' declaration. Found '%s'",
                              peek_tok(parser).lexeme);
-            advance_tok(parser);
+            /* Consume a stray 'end rule' pair together so 'rule' isn't misparsed as a new rule. */
+            if (check_tok(parser, TOKEN_KW_END) && peek_next_tok(parser).type == TOKEN_KW_RULE) {
+                advance_tok(parser);
+                advance_tok(parser);
+            } else {
+                advance_tok(parser);
+            }
             while (!is_at_end(parser) && !check_tok(parser, TOKEN_KW_RULE)) {
                 advance_tok(parser);
             }

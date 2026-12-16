@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { highlight, lineOfOffset, offsetOf } from '../lib/highlighter.js';
 import { searchTerms, termAtOffset, SYSTEMS } from '../lib/terminology.js';
 
@@ -8,10 +8,10 @@ import { searchTerms, termAtOffset, SYSTEMS } from '../lib/terminology.js';
  * (LOINC/SNOMED/RxNorm) and hover tooltips that resolve code -> description.
  */
 export default function Editor({
+  documentId,
   code,
   onChange,
   diagnostics,
-  jumpRequest,
   onCursor,
   findOpen,
   onCloseFind,
@@ -39,7 +39,6 @@ export default function Editor({
   useEffect(() => {
     if (!editorRef) return;
     editorRef.current = {
-      focus: () => taRef.current?.focus(),
       jumpTo(line, col) {
         const ta = taRef.current;
         if (!ta) return;
@@ -64,12 +63,6 @@ export default function Editor({
     };
   }, [editorRef, onChange]);
 
-  /* ---- external jump requests (token rows, diagnostics, AST nodes) ---- */
-  useEffect(() => {
-    if (jumpRequest) editorRef.current?.jumpTo(jumpRequest.line, jumpRequest.column);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jumpRequest]);
-
   function sync() {
     const ta = taRef.current;
     if (!ta) return;
@@ -90,6 +83,12 @@ export default function Editor({
     setCursor({ line, col });
     onCursor?.({ line, col, offset: pos });
   }, [onCursor]);
+
+  useLayoutEffect(() => {
+    setAc(null);
+    setHover(null);
+    reportCursor();
+  }, [documentId, reportCursor]);
 
   /* ---- find / replace ---- */
   useEffect(() => {

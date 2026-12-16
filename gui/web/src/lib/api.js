@@ -18,6 +18,19 @@ export async function analyze(code) {
   return res.json();
 }
 
+export async function evaluate(source, data) {
+  const res = await fetch('/api/evaluate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({
+      source,
+      data: typeof data === 'string' ? data : JSON.stringify(data),
+    }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
 export async function fetchLibrary() {
   const res = await fetch('/api/library');
   if (!res.ok) throw new Error('HTTP ' + res.status);

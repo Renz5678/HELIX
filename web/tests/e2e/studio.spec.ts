@@ -1,7 +1,10 @@
 import { test, expect } from "@playwright/test";
 test("real C WASM analysis and patient evaluation", async ({ page }) => {
   const failures: string[] = [];
-  page.on("pageerror", (e) => failures.push(e.message));
+  page.on("pageerror", (e) => {
+    // Monaco rejects in-flight internal Delayer promises with "Canceled" on page reload/disposal.
+    if (e.message !== "Canceled") failures.push(e.message);
+  });
   await page.goto("/");
   await expect(page.getByText("C11 / WASM Engine Active")).toBeVisible();
   await expect(page.getByText("No problems found")).toBeVisible();
@@ -108,7 +111,10 @@ test("IntelliSense predicts bound series, accepts inline ghost-text, shows hover
   page,
 }) => {
   const failures: string[] = [];
-  page.on("pageerror", (e) => failures.push(e.message));
+  page.on("pageerror", (e) => {
+    // Monaco rejects in-flight internal Delayer promises with "Canceled" on page reload/disposal.
+    if (e.message !== "Canceled") failures.push(e.message);
+  });
   await page.goto("/");
   await expect(page.getByText("C11 / WASM Engine Active")).toBeVisible();
   const editorLines = page.locator(".monaco-editor .view-lines");

@@ -115,8 +115,27 @@ test("IntelliSense predicts bound series, accepts inline ghost-text, shows hover
   await expect(editorLines).toBeVisible();
 
   // Hover docs on bound/declared symbol
-  await editorLines.getByText("threshold").first().hover();
-  const hoverWidget = page.locator(".monaco-editor .monaco-hover");
+  const thresholdBox = await editorLines.evaluate((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = node.textContent ?? "";
+      const idx = text.indexOf("threshold");
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + "threshold".length);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+    }
+    return null;
+  });
+  expect(thresholdBox).not.toBeNull();
+  await page.mouse.move(thresholdBox!.x, thresholdBox!.y);
+  const hoverWidget = page.locator(
+    ".monaco-editor .overflowingContentWidgets .monaco-hover",
+  );
   await expect(hoverWidget).toBeVisible();
   await expect(hoverWidget).toContainText("threshold");
 
@@ -125,17 +144,19 @@ test("IntelliSense predicts bound series, accepts inline ghost-text, shows hover
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
   await page.keyboard.type("rule Smoke:");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await page.keyboard.type("source glucose_data");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("when g");
+  await page.keyboard.type("when gl", { delay: 30 });
   const suggestWidget = page.locator(".monaco-editor .suggest-widget");
   await expect(suggestWidget).toBeVisible();
   await expect(suggestWidget).toContainText("glucose_data.latest");
 
   // 2. Typing `end ` on a new line inside unclosed `when` shows ghost-text and `Tab` completes `end when`
   await page.keyboard.press("Escape");
-  await page.keyboard.type("lucose_data.latest > 250:");
+  await page.keyboard.type("ucose_data.latest > 250:");
   await page.keyboard.press("Enter");
   await page.keyboard.type("then:");
   await page.keyboard.press("Enter");

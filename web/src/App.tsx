@@ -81,6 +81,34 @@ export default function App() {
     onEvaluationStart: openEvaluationTab,
   });
 
+  const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      fontSize: workspace.fontSize,
+      fontFamily: '"JetBrains Mono", "Cascadia Code", monospace',
+      minimap: { enabled: false },
+      padding: { top: 14, bottom: 14 },
+      lineNumbersMinChars: 3,
+      scrollBeyondLastLine: false,
+      automaticLayout: true,
+      wordWrap: "on",
+      renderLineHighlight: "line",
+      tabSize: 4,
+      overviewRulerBorder: false,
+      inlineSuggest: { enabled: workspace.inlinePredictions ?? true },
+      quickSuggestions:
+        (workspace.autoSuggest ?? true)
+          ? { other: "on", comments: "off", strings: "on" }
+          : false,
+      suggestOnTriggerCharacters: workspace.autoSuggest ?? true,
+      parameterHints: { enabled: true },
+      lightbulb: {
+        enabled: monaco.editor.ShowLightbulbIconMode.On,
+      },
+      suggest: { preview: true, showStatusBar: true },
+    }),
+    [workspace.fontSize, workspace.inlinePredictions, workspace.autoSuggest],
+  );
+
   const dirty = workspace.source !== baseline.current;
   const model = editor.current?.getModel();
   const activeRule = useMemo(
@@ -497,30 +525,7 @@ export default function App() {
                 if (value !== undefined && value !== workspace.source)
                   sourceChanged(value);
               }}
-              options={{
-                fontSize: workspace.fontSize,
-                fontFamily: '"JetBrains Mono", "Cascadia Code", monospace',
-                minimap: { enabled: false },
-                padding: { top: 14, bottom: 14 },
-                lineNumbersMinChars: 3,
-                scrollBeyondLastLine: false,
-                automaticLayout: true,
-                wordWrap: "on",
-                renderLineHighlight: "line",
-                tabSize: 4,
-                overviewRulerBorder: false,
-                inlineSuggest: { enabled: workspace.inlinePredictions ?? true },
-                quickSuggestions:
-                  (workspace.autoSuggest ?? true)
-                    ? { other: "on", comments: "off", strings: "on" }
-                    : false,
-                suggestOnTriggerCharacters: workspace.autoSuggest ?? true,
-                parameterHints: { enabled: true },
-                lightbulb: {
-                  enabled: monaco.editor.ShowLightbulbIconMode.On,
-                },
-                suggest: { preview: true, showStatusBar: true },
-              }}
+              options={editorOptions}
               loading={<div className="empty-state">Loading editor…</div>}
             />
           </div>

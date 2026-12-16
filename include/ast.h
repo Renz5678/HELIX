@@ -1,6 +1,7 @@
 #ifndef HELIX_AST_H
 #define HELIX_AST_H
 #include "token.h"
+#include <stdio.h>
 /* Ordered grammar nodes, with exclusive token spans. The program owns all tokens. */
 typedef enum {
     AST_PROGRAM,
@@ -47,4 +48,6 @@ AstNode *ast_node_new(AstProgram *program, AstKind kind, size_t start);
 bool ast_append(AstNode *parent, AstNode *child);
 void ast_node_free(AstNode *node);
 void ast_program_free(AstProgram *program);
+const char *ast_kind_name(AstKind kind);
+void ast_print(const AstProgram *program, FILE *out);
 #endif

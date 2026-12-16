@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import TopBar from './components/TopBar.jsx';
 import Editor from './components/Editor.jsx';
 import FileExplorer from './components/FileExplorer.jsx';
@@ -12,6 +12,7 @@ import { computeMeta } from './lib/meta.js';
 import { terminologyDiagnostics } from './lib/terminology.js';
 import { SAMPLES, SAMPLE_LABELS } from './lib/samples.js';
 import { exportJson, exportYaml } from './lib/export.js';
+import { editorTabs, hasUnsavedChanges, pathKey } from './lib/editorTabs.js';
 
 const PANELS = [
   {
@@ -35,17 +36,27 @@ const TAB_VIEWS = [
   { id: 'console', label: 'Console' },
 ];
 
+function initialTabs(id = 0) {
+  return editorTabs(
+    { tabs: [], activeTab: null },
+    { type: 'open', tab: { id, sampleKey: 'basic', name: 'sample_basic.helix', code: SAMPLES.basic, ro: true } },
+  );
+}
+
 export default function App() {
   /* ---- document state ---- */
-  const [code, setCode] = useState(SAMPLES.basic);
+  const [{ tabs, activeTab }, dispatch] = useReducer(editorTabs, 0, initialTabs);
+  const activeTabObj = tabs.find((t) => t.id === activeTab);
+  const code = activeTabObj?.code ?? '';
+  const nextTabId = useRef(1);
+  const pendingOpens = useRef(new Map());
+  const requestedOpen = useRef(null);
+  const pendingSaves = useRef(new Map());
+  const pendingMutations = useRef(new Set());
   const [report, setReport] = useState(null);
   const [ast, setAst] = useState(null);
   const [analyzeSeq, setAnalyzeSeq] = useState(0);
   const seqRef = useRef(0);
-
-  /* ---- tabs ---- */
-  const [tabs, setTabs] = useState([{ id: 'sample', path: null, name: 'sample_basic.helix', dirty: false, ro: true }]);
-  const [activeTab, setActiveTab] = useState('sample');
 
   /* ---- chrome state ---- */
   const [sideOpen, setSideOpen] = useState(true);
@@ -58,8 +69,6 @@ export default function App() {
   const [conn, setConn] = useState('online');
   const [toasts, setToasts] = useState([]);
   const [consoleLines, setConsoleLines] = useState([]);
-  const [jumpRequest, setJumpRequest] = useState(null);
-  const [sampleKey, setSampleKey] = useState('');
 
   const editorRef = useRef(null);
   const debounceRef = useRef(null);
@@ -125,98 +134,141 @@ export default function App() {
   useEffect(() => { refreshLibrary(); }, [refreshLibrary]);
 
   /* ---- tabs / files ---- */
-  function openInTab({ path, name, dirty, ro }) {
-    setTabs((ts) => {
-      const existing = ts.find((t) => t.path === path && path !== null);
-      if (existing) { setActiveTab(existing.id); return ts; }
-      const id = path || 'scratch-' + Date.now();
-      setActiveTab(id);
-      return [...ts, { id, path, name, dirty, ro }];
-    });
+  const isPathBusy = useCallback((path) => pendingMutations.current.has(pathKey(path))
+    || [...pendingSaves.current.values()].includes(pathKey(path)), []);
+
+  function switchTab(id) {
+    requestedOpen.current = null;
+    dispatch({ type: 'select', id });
   }
 
-  const openFile = useCallback(async (path, name, ro) => {
+  async function openFile(path, name, ro) {
+    const key = pathKey(path);
+    const existing = tabs.find((t) => pathKey(t.path) === key);
+    if (existing) return switchTab(existing.id);
+    if (isPathBusy(path)) {
+      toast('Wait for the file operation to finish before opening it.', 'info');
+      return;
+    }
+
+    const pending = pendingOpens.current.get(key);
+    if (pending) {
+      requestedOpen.current = pending;
+      return;
+    }
+    const request = Symbol(path);
+    pendingOpens.current.set(key, request);
+    requestedOpen.current = request;
     try {
       const text = await readFile(path);
-      setCode(text);
-      setSampleKey('');
-      openInTab({ path, name, dirty: false, ro: !!ro });
+      if (pendingOpens.current.get(key) !== request) return;
+      dispatch({
+        type: 'open',
+        activate: requestedOpen.current === request,
+        tab: { id: nextTabId.current++, path, name, ro, code: text },
+      });
       log('info', `opened ${path}`);
     } catch (err) {
-      toast(err.message, 'error');
-    }
-  }, [toast, log]);
-
-  function closeTab(id) {
-    setTabs((ts) => {
-      const next = ts.filter((t) => t.id !== id);
-      if (id === activeTab && next.length) {
-        const target = next[next.length - 1];
-        setActiveTab(target.id);
-        if (target.path) {
-          readFile(target.path).then(setCode).catch(() => {});
-        }
-      }
-      if (!next.length) {
-        setCode('');
-        setActiveTab('');
-      }
-      return next;
-    });
-  }
-
-  function switchTab(tab) {
-    /* stash current buffer into the outgoing tab */
-    setTabs((ts) => ts.map((t) => (t.id === activeTab ? { ...t, code } : t)));
-    setActiveTab(tab.id);
-    if (tab.path) {
-      if (tab.code !== undefined) setCode(tab.code);
-      else readFile(tab.path).then(setCode).catch((e) => toast(e.message, 'error'));
-    } else if (tab.code !== undefined) {
-      setCode(tab.code);
+      if (pendingOpens.current.get(key) === request) toast(err.message, 'error');
+    } finally {
+      if (pendingOpens.current.get(key) === request) pendingOpens.current.delete(key);
+      if (requestedOpen.current === request) requestedOpen.current = null;
     }
   }
 
-  async function saveActive() {
-    const tab = tabs.find((t) => t.id === activeTab);
-    if (!tab) return;
+  function closeTab(tab) {
+    if (hasUnsavedChanges(tab) && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
+    if (tab.id === activeTab) requestedOpen.current = null;
+    dispatch({ type: 'close', id: tab.id });
+  }
+
+  const editActive = useCallback((text) => {
+    dispatch({ type: 'edit', id: activeTab, code: text });
+  }, [activeTab]);
+
+  const saveActive = useCallback(async () => {
+    const tab = activeTabObj;
+    if (!tab || pendingSaves.current.has(tab.id)) return;
     try {
       let path = tab.path;
-      if (!path || tab.ro) {
+      const saveAs = !path || tab.ro;
+      if (saveAs) {
         const name = window.prompt('Save as (under workspace/):', tab.name.endsWith('.helix') ? tab.name : tab.name + '.helix');
         if (!name) return;
+        if (/[. ]$/.test(name)) {
+          toast('A Windows filename cannot end in a space or period.', 'error');
+          return;
+        }
         const folder = window.prompt('Folder:', 'rules') || 'rules';
         path = `workspace/${folder.replace(/[^a-z0-9_\-]/gi, '')}/${name.replace(/[/\\]/g, '_')}`;
+        if (tabs.some((t) => pathKey(t.path) === pathKey(path))) {
+          toast('That file is already open. Choose a different name.', 'error');
+          return;
+        }
       }
-      await fsOp({ op: 'write', path, body: code });
-      setTabs((ts) => ts.map((t) => (t.id === activeTab ? { ...t, path, name: path.split('/').pop(), dirty: false, ro: false } : t)));
+      if (isPathBusy(path)) {
+        toast('Wait for the file operation to finish before saving it.', 'info');
+        return;
+      }
+
+      pendingSaves.current.set(tab.id, pathKey(path));
+      pendingOpens.current.delete(pathKey(path));
+      await fsOp({ op: saveAs ? 'create' : 'write', path, body: code });
+      dispatch({ type: 'saved', id: tab.id, path, code, saveAs });
       toast(`Saved ${path}`, 'info');
       log('ok', `saved ${path}`);
       refreshLibrary();
     } catch (err) {
       toast(err.message, 'error');
       log('err', `save failed: ${err.message}`);
+    } finally {
+      pendingSaves.current.delete(tab.id);
+    }
+  }, [activeTabObj, code, isPathBusy, log, refreshLibrary, tabs, toast]);
+
+  async function renameFile(from, to) {
+    const destination = pathKey(to);
+    if (destination !== pathKey(from) && tabs.some((t) => pathKey(t.path) === destination)) {
+      throw new Error('That file is already open. Choose a different name.');
+    }
+    if (isPathBusy(from) || isPathBusy(to)) {
+      throw new Error('Wait for the file operation to finish before renaming it.');
+    }
+
+    await mutateFile(from, to);
+  }
+
+  async function deleteFile(path) {
+    if (isPathBusy(path)) throw new Error('Wait for the file operation to finish before deleting it.');
+    await mutateFile(path);
+  }
+
+  async function mutateFile(from, to) {
+    const keys = [from, to].filter(Boolean).map(pathKey);
+    for (const key of keys) pendingMutations.current.add(key);
+    try {
+      await fsOp({ op: to ? 'rename' : 'delete', path: from, to });
+      pendingOpens.current.delete(pathKey(from));
+      dispatch(to
+        ? { type: 'renamed', from, to }
+        : { type: 'deleted', path: from, fallback: initialTabs(nextTabId.current++) });
+    } finally {
+      for (const key of keys) pendingMutations.current.delete(key);
     }
   }
 
   function loadSample(key) {
     if (!key) return;
-    setCode(SAMPLES[key]);
-    setSampleKey(key);
-    const name = 'sample_' + key + '.helix';
-    setTabs((ts) => {
-      const id = 'sample-' + key;
-      const without = ts.filter((t) => t.id !== id && t.id !== activeTab);
-      setActiveTab(id);
-      return [...without, { id, path: null, name, dirty: false, ro: true }];
-    });
+    requestedOpen.current = null;
+    dispatch({ type: 'open', tab: {
+      id: nextTabId.current++, sampleKey: key, name: `sample_${key}.helix`, ro: true, code: SAMPLES[key],
+    } });
     log('info', `loaded sample: ${SAMPLE_LABELS[key]}`);
   }
 
   /* ---- jump helper ---- */
   const jumpTo = useCallback((line, column) => {
-    setJumpRequest({ line, column, n: Date.now() });
-    editorRef.current?.focus();
+    editorRef.current?.jumpTo(line, column);
   }, []);
 
   /* ---- keyboard shortcuts ---- */
@@ -232,14 +284,12 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code]);
+  }, [code, runAnalysis, saveActive]);
 
   /* ---- used terminology codes (panel "in use" markers) ---- */
   const usedCodes = useMemo(() => new Set(meta.terminology.map((t) => t.code)), [meta]);
 
   /* ---- render ---- */
-  const activeTabObj = tabs.find((t) => t.id === activeTab);
   const errorCount = diagnostics.filter((d) => d.severity !== 'warning').length;
 
   return (
@@ -282,6 +332,8 @@ export default function App() {
                 files={library}
                 activePath={activeTabObj?.path}
                 onOpen={openFile}
+                onRename={renameFile}
+                onDelete={deleteFile}
                 onRefresh={refreshLibrary}
                 onToast={toast}
               />
@@ -308,16 +360,16 @@ export default function App() {
                     ? 'border-b-helix-cyan bg-helix-surface text-helix-cyan'
                     : 'border-b-transparent text-helix-dim hover:bg-cyan-400/5 hover:text-helix-text'
                 }`}
-                onClick={() => switchTab(t)}
+                onClick={() => switchTab(t.id)}
                 role="tab"
                 aria-selected={t.id === activeTab}
               >
-                {t.dirty && <span className="h-1.5 w-1.5 rounded-full bg-helix-warn" title="Unsaved changes" />}
+                {hasUnsavedChanges(t) && <span className="h-1.5 w-1.5 rounded-full bg-helix-warn" title="Unsaved changes" />}
                 {t.name}
                 {tabs.length > 1 && (
                   <span
                     className="flex rounded p-px opacity-50 hover:bg-rose-500/20 hover:opacity-100"
-                    onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}
+                    onClick={(e) => { e.stopPropagation(); closeTab(t); }}
                     role="button"
                     aria-label={`Close ${t.name}`}
                   >
@@ -333,7 +385,7 @@ export default function App() {
             <span className="text-[10px] uppercase tracking-[1.2px] text-helix-dim">Samples</span>
             <select
               className="field cursor-pointer text-xs"
-              value={sampleKey}
+              value={activeTabObj?.sampleKey ?? ''}
               onChange={(e) => loadSample(e.target.value)}
               aria-label="Load sample rule"
             >
@@ -355,10 +407,10 @@ export default function App() {
 
           {/* editor */}
           <Editor
+            documentId={activeTab}
             code={code}
-            onChange={setCode}
+            onChange={editActive}
             diagnostics={diagnostics}
-            jumpRequest={jumpRequest}
             onCursor={setCursor}
             findOpen={findOpen}
             onCloseFind={() => setFindOpen(false)}
@@ -441,7 +493,7 @@ export default function App() {
       {/* status bar */}
       <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-cyan-400/15 bg-helix-deep px-3 font-mono text-[11px] text-helix-muted">
         <span className="max-w-60 overflow-hidden text-ellipsis whitespace-nowrap" title={activeTabObj?.name}>
-          {activeTabObj?.name || 'untitled.helix'}{activeTabObj?.dirty ? ' •' : ''}
+          {activeTabObj?.name || 'untitled.helix'}{activeTabObj && hasUnsavedChanges(activeTabObj) ? ' •' : ''}
         </span>
         <span>Ln {cursor.line}, Col {cursor.col}</span>
         {report && <span>{report.stats.tokens} tokens · {report.stats.rules} rule(s)</span>}

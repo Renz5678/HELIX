@@ -4,6 +4,12 @@ import basic from "../../examples/basic_rule.helix?raw";
 import sepsis from "../../examples/alert_rule.helix?raw";
 import temporal from "../../examples/temporal_rule.helix?raw";
 import invalid from "../../examples/invalid_syntax_demo.helix?raw";
+import showcaseHyperkalemia from "../../examples/showcase_hyperkalemia_valid.helix?raw";
+import showcaseGlucoseEval from "../../examples/showcase_glucose_eval_valid.helix?raw";
+import showcaseLexical from "../../examples/showcase_lexical_errors.helix?raw";
+import showcaseBlockSyntax from "../../examples/showcase_block_syntax_errors.helix?raw";
+import showcaseTemporalSyntax from "../../examples/showcase_temporal_syntax_errors.helix?raw";
+import showcaseSemantic from "../../examples/showcase_semantic_errors.helix?raw";
 import glucoseData from "../../examples/data/glucose.json";
 import sepsisData from "../../examples/data/sepsis.json";
 import temporalData from "../../examples/data/temporal.json";
@@ -45,6 +51,48 @@ export const presets = [
     filename: "invalid_syntax_demo.helix",
     description: "Intentional lexical and syntax errors",
     source: invalid,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Hyperkalemia full pipeline",
+    filename: "showcase_hyperkalemia_valid.helix",
+    description: "Valid · bind site · latest · nested when",
+    source: showcaseHyperkalemia,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Metabolic risk & precedence",
+    filename: "showcase_glucose_eval_valid.helix",
+    description: "Valid · arithmetic · logic · evaluation",
+    source: showcaseGlucoseEval,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Lexical scanner gauntlet",
+    filename: "showcase_lexical_errors.helix",
+    description: "Errors · 6 DFA lexical error classes",
+    source: showcaseLexical,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Block & nesting recovery",
+    filename: "showcase_block_syntax_errors.helix",
+    description: "Errors · mismatched end · panic-mode",
+    source: showcaseBlockSyntax,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Temporal query grammar",
+    filename: "showcase_temporal_syntax_errors.helix",
+    description: "Errors · latest/where/within validation",
+    source: showcaseTemporalSyntax,
+    dataset: structuredClone(dataset),
+  },
+  {
+    name: "Semantic & scope validator",
+    filename: "showcase_semantic_errors.helix",
+    description: "Errors · Stage 3 semantic + warning",
+    source: showcaseSemantic,
     dataset: structuredClone(dataset),
   },
 ];

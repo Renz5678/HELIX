@@ -15,6 +15,7 @@ typedef struct {
     AstProgram *ast;
     AstNode *parent;
     size_t depth;
+    int where_depth;
 } Parser;
 
 /**

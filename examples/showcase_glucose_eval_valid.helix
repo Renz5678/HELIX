@@ -1,0 +1,20 @@
+# Showcase (Valid #2): Operator Precedence, Logic & Live Evaluation
+# Demonstrates: arithmetic precedence, unary negation, boolean logic (not/and/or),
+# and live three-valued evaluation against the synthetic glucose dataset.
+rule MetabolicRiskPrecedence:
+    intent: "Evaluate glucose thresholds using arithmetic and logical precedence"
+    source glucose_data
+
+    let baseline := 100 + 25 * 4
+    let delta := -(-50)
+    let critical := baseline + delta
+    let hypo_limit := 70
+
+    when not (glucose_data.latest <= critical and glucose_data.latest >= hypo_limit):
+    then:
+        alert: "Abnormal glucose reading outside safe band", "CRITICAL"
+        suppress: within 4 hours
+    otherwise:
+        alert: "Glucose within target band", "INFO"
+    end when
+end rule

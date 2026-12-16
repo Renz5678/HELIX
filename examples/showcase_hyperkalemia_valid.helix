@@ -1,0 +1,33 @@
+# Showcase (Valid #1): Full HELIX Grammar & 3-Stage Pipeline
+# Demonstrates: bind site, terminology mapping, event trigger, latest query,
+# arithmetic precedence, nested when/otherwise, and explicit block terminators.
+rule HyperkalemiaPipeline:
+    intent: "Detect critical serum potassium with full clinical metadata"
+    schedule: 15 minutes
+
+    bind site "Hospital_A"
+        source: FHIR_R4
+        terminology:
+            potassium -> LOINC["serum potassium"]
+    end bind
+
+    when Observation.created
+    for patient: Patient
+
+    let base_limit := 5.5 + 0.5 * 1
+    let critical_limit := base_limit + 0.5
+    let lab := latest Observation where code == potassium within 24 hours before now
+
+    when lab.value >= base_limit:
+    then:
+        when lab.value >= critical_limit:
+        then:
+            alert level: interruptive
+            suppress repeat_of: HyperkalemiaPipeline within 4 hours
+        otherwise:
+            alert: "Elevated serum potassium", "WARNING"
+        end when
+    otherwise:
+        alert: "Serum potassium within expected range", "INFO"
+    end when
+end rule

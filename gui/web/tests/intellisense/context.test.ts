@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import sepsisData from "../../../examples/data/sepsis.json";
-import temporalData from "../../../examples/data/temporal.json";
+import sepsisData from "../../../../examples/data/sepsis.json";
+import temporalData from "../../../../examples/data/temporal.json";
 import type { Dataset } from "../../src/services/types";
 import { getDatasetSchemaIndex } from "../../src/editor/intellisense/schema";
 import { indexDocument } from "../../src/editor/intellisense/document-index";

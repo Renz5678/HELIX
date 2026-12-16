@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import sepsisData from "../../../examples/data/sepsis.json";
+import sepsisData from "../../../../examples/data/sepsis.json";
 import { HelixIntelliSense } from "../../src/editor/intellisense/engine";
 import { analyzeCursorContext } from "../../src/editor/intellisense/context";
 import { indexDocument } from "../../src/editor/intellisense/document-index";

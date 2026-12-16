@@ -76,7 +76,7 @@ function workspace(page: Page, root: string) {
 const test = base.extend<{ ide: ReturnType<typeof workspace> }>({
   ide: async ({ page, request }, use, info) => {
     const root = info.outputPath("sandbox");
-    const gui = resolve(import.meta.dirname, "../../../gui");
+    const gui = resolve(import.meta.dirname, "../../..");
     cpSync(join(gui, "dist"), join(root, "gui/dist"), { recursive: true });
     const probe = createServer();
     probe.listen(0, "127.0.0.1");

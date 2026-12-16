@@ -4,20 +4,31 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --test src/lib/*.test.js",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/lib/*.test.js"
+    "typecheck": "tsc --noEmit",
+    "test:tabs": "node --test src/lib/editorTabs.test.js",
+    "test:intellisense": "vitest run",
+    "test": "node --test src/lib/editorTabs.test.js && vitest run",
+    "test:native": "playwright test --config=tests/native.config.ts"
   },
   "dependencies": {
+    "@monaco-editor/react": "4.7.0",
+    "monaco-editor": "0.52.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.1",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "26.6.6",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
     "@vitejs/plugin-react": "^6.1.2",
     "tailwindcss": "^4.3.3",
-    "vite": "^8.3.5"
+    "typescript": "5.9.3",
+    "vite": "^8.3.5",
+    "vitest": "5.0.5"
   }
 }

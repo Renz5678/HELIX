@@ -68,6 +68,7 @@ static const char *mime_type(const char *path) {
     if (strcmp(dot, ".map") == 0)  return "application/json";
     if (strcmp(dot, ".woff2") == 0) return "font/woff2";
     if (strcmp(dot, ".woff") == 0)  return "font/woff";
+    if (strcmp(dot, ".ttf") == 0)   return "font/ttf";
     if (strcmp(dot, ".txt") == 0)  return "text/plain; charset=utf-8";
     return "application/octet-stream";
 }

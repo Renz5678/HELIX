@@ -1,13 +1,13 @@
 import { describe, it, expect } from "vitest";
-import sepsis from "../../../examples/alert_rule.helix?raw";
-import sepsisData from "../../../examples/data/sepsis.json";
-import temporal from "../../../examples/temporal_rule.helix?raw";
-import temporalData from "../../../examples/data/temporal.json";
-import high from "../../../examples/high_glucose_alert.helix?raw";
-import basic from "../../../examples/basic_rule.helix?raw";
-import invalid from "../../../examples/invalid_syntax_demo.helix?raw";
-import latestObs from "../../../tests/parser/test_latest_observation.helix?raw";
-import multiRules from "../../../tests/parser/test_multiple_rules.helix?raw";
+import sepsis from "../../../../examples/alert_rule.helix?raw";
+import sepsisData from "../../../../examples/data/sepsis.json";
+import temporal from "../../../../examples/temporal_rule.helix?raw";
+import temporalData from "../../../../examples/data/temporal.json";
+import high from "../../../../examples/high_glucose_alert.helix?raw";
+import basic from "../../../../examples/basic_rule.helix?raw";
+import invalid from "../../../../examples/invalid_syntax_demo.helix?raw";
+import latestObs from "../../../../tests/parser/test_latest_observation.helix?raw";
+import multiRules from "../../../../tests/parser/test_multiple_rules.helix?raw";
 import type { Dataset } from "../../src/services/types";
 import { getDatasetSchemaIndex } from "../../src/editor/intellisense/schema";
 import {

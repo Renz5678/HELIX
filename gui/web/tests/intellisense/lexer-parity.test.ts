@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import high from "../../../examples/high_glucose_alert.helix?raw";
-import basic from "../../../examples/basic_rule.helix?raw";
-import sepsis from "../../../examples/alert_rule.helix?raw";
-import temporal from "../../../examples/temporal_rule.helix?raw";
-import invalid from "../../../examples/invalid_syntax_demo.helix?raw";
+import high from "../../../../examples/high_glucose_alert.helix?raw";
+import basic from "../../../../examples/basic_rule.helix?raw";
+import sepsis from "../../../../examples/alert_rule.helix?raw";
+import temporal from "../../../../examples/temporal_rule.helix?raw";
+import invalid from "../../../../examples/invalid_syntax_demo.helix?raw";
 import { HELIX_KEYWORDS } from "../../src/editor/intellisense/types";
 import {
   tokenizeHelix,

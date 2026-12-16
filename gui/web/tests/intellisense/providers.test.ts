@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import sepsis from "../../../examples/alert_rule.helix?raw";
-import sepsisData from "../../../examples/data/sepsis.json";
-import temporal from "../../../examples/temporal_rule.helix?raw";
-import temporalData from "../../../examples/data/temporal.json";
+import sepsis from "../../../../examples/alert_rule.helix?raw";
+import sepsisData from "../../../../examples/data/sepsis.json";
+import temporal from "../../../../examples/temporal_rule.helix?raw";
+import temporalData from "../../../../examples/data/temporal.json";
 import type { Dataset } from "../../src/services/types";
 import { HelixIntelliSense } from "../../src/editor/intellisense/engine";
 import { offsetToPosition } from "../../src/editor/intellisense/lexer";

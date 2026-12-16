@@ -16,8 +16,6 @@ engine/helix
 *.wasm.map
 
 # Node / Frontend dependencies and build
-web/node_modules/
-web/dist/
 node_modules/
 dist/
 /gui/web/node_modules/
@@ -31,10 +29,9 @@ SOURCE_OF_TRUTH.md
 
 # Studio isolated build and test outputs
 build/
-web/public/wasm/
-web/test-results/
-web/playwright-report/
-web/*.tsbuildinfo
+gui/web/test-results/
+gui/web/playwright-report/
+gui/web/*.tsbuildinfo
 __pycache__/
 .toolchains/
 

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import glucoseData from "../../../examples/data/glucose.json";
+import glucoseData from "../../../../examples/data/glucose.json";
 import { HelixIntelliSense } from "../../src/editor/intellisense/engine";
 import { tokenizeHelix } from "../../src/editor/intellisense/lexer";
 import type {
@@ -17,7 +17,7 @@ import type {
   Evaluation,
 } from "../../src/services/types";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const NATIVE_LIB = process.env.HELIX_NATIVE_LIB ?? "";
 
 const PY_BRIDGE = `

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import glucoseData from "../../../examples/data/glucose.json";
+import glucoseData from "../../../../examples/data/glucose.json";
 import type { Dataset } from "../../src/services/types";
 import {
   registerHelixLanguage,

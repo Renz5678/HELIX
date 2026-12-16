@@ -23,7 +23,7 @@ else
 MKDIR_P = mkdir -p $(1)
 endif
 
-.PHONY: all test test-c test-api test-sanitize sanitize wasm clean test-fault test-wasm gui web dev bench
+.PHONY: all test test-c test-api test-sanitize sanitize clean test-fault gui web dev bench
 
 all: build/native/helix build/native/libhelix.so
 
@@ -58,10 +58,6 @@ test-sanitize: build/sanitize/test_runner build/sanitize/test_studio
 	ASAN_OPTIONS=detect_leaks=1 ./build/sanitize/test_studio
 
 sanitize: test-sanitize
-
-wasm:
-	@$(call MKDIR_P,web/public/wasm)
-	$(EMCC) $(CPPFLAGS) $(WARN) -O2 $(ENGINE) -o web/public/wasm/helix_engine.mjs -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sEXPORTED_FUNCTIONS='["_helix_analyze","_helix_evaluate","_helix_free_result","_malloc","_free"]' -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","stringToUTF8","lengthBytesUTF8"]' -sENVIRONMENT=web,worker,node
 
 gui: $(GUI_TARGET)
 
@@ -103,6 +99,3 @@ bench: build/native/bench_helix
 build/sanitize/test_studio: $(ENGINE) tests/test_studio.c $(wildcard include/*.h)
 	@$(call MKDIR_P,$(@D))
 	$(SAN_CC) $(CPPFLAGS) $(WARN) $(SAN_FLAGS) $(ENGINE) tests/test_studio.c -o $@ -lm
-
-test-wasm: all wasm
-	node web/tests/wasm-parity.mjs

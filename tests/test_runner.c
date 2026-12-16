@@ -1498,6 +1498,44 @@ static bool test_ast_kind_names_and_print(void) {
     pipeline_free(&res);
     diag_free(&diag);
     source_free(&src);
+
+    /* Chained binary operators must print every operator in order, not only the first */
+    SourceBuffer chain_src;
+    TEST_ASSERT(source_from_string(
+                    "chain.helix",
+                    "rule Chain:\n"
+                    "  let x := 1 + 2 - 3 * 4 / 5\n"
+                    "  when x > 0 and x < 10 and x != 5 or x == 1 or x == 2:\n"
+                    "  then:\n"
+                    "    alert: \"ok\"\n"
+                    "  end when\n"
+                    "end rule\n",
+                    &chain_src),
+                "source_from_string");
+    DiagnosticEngine chain_diag;
+    diag_init(&chain_diag, &chain_src, NULL);
+    PipelineResult chain_res;
+    TEST_ASSERT(pipeline_run(&chain_src, &chain_diag, true, true, &chain_res),
+                "chained operators pipeline should pass");
+    FILE *chain_tmp = tmpfile();
+    if (chain_tmp) {
+        ast_print(chain_res.ast, chain_tmp);
+        rewind(chain_tmp);
+        char buf[1024] = {0};
+        size_t n = fread(buf, 1, sizeof(buf) - 1, chain_tmp);
+        fclose(chain_tmp);
+        TEST_ASSERT(n > 0 && strstr(buf, "ADD (+, -)") != NULL,
+                    "ast_print emitted all chained ADD operators");
+        TEST_ASSERT(strstr(buf, "MUL (*, /)") != NULL,
+                    "ast_print emitted all chained MUL operators");
+        TEST_ASSERT(strstr(buf, "AND (and, and)") != NULL,
+                    "ast_print emitted all chained AND operators");
+        TEST_ASSERT(strstr(buf, "OR (or, or)") != NULL,
+                    "ast_print emitted all chained OR operators");
+    }
+    pipeline_free(&chain_res);
+    diag_free(&chain_diag);
+    source_free(&chain_src);
     return true;
 }
 
@@ -1515,6 +1553,44 @@ static bool test_pipeline_stage_gating(void) {
     pipeline_free(&res);
     diag_free(&diag);
     source_free(&src);
+
+    /* Chained binary operators must print every operator in order, not only the first */
+    SourceBuffer chain_src;
+    TEST_ASSERT(source_from_string(
+                    "chain.helix",
+                    "rule Chain:\n"
+                    "  let x := 1 + 2 - 3 * 4 / 5\n"
+                    "  when x > 0 and x < 10 and x != 5 or x == 1 or x == 2:\n"
+                    "  then:\n"
+                    "    alert: \"ok\"\n"
+                    "  end when\n"
+                    "end rule\n",
+                    &chain_src),
+                "source_from_string");
+    DiagnosticEngine chain_diag;
+    diag_init(&chain_diag, &chain_src, NULL);
+    PipelineResult chain_res;
+    TEST_ASSERT(pipeline_run(&chain_src, &chain_diag, true, true, &chain_res),
+                "chained operators pipeline should pass");
+    FILE *chain_tmp = tmpfile();
+    if (chain_tmp) {
+        ast_print(chain_res.ast, chain_tmp);
+        rewind(chain_tmp);
+        char buf[1024] = {0};
+        size_t n = fread(buf, 1, sizeof(buf) - 1, chain_tmp);
+        fclose(chain_tmp);
+        TEST_ASSERT(n > 0 && strstr(buf, "ADD (+, -)") != NULL,
+                    "ast_print emitted all chained ADD operators");
+        TEST_ASSERT(strstr(buf, "MUL (*, /)") != NULL,
+                    "ast_print emitted all chained MUL operators");
+        TEST_ASSERT(strstr(buf, "AND (and, and)") != NULL,
+                    "ast_print emitted all chained AND operators");
+        TEST_ASSERT(strstr(buf, "OR (or, or)") != NULL,
+                    "ast_print emitted all chained OR operators");
+    }
+    pipeline_free(&chain_res);
+    diag_free(&chain_diag);
+    source_free(&chain_src);
     return true;
 }
 
@@ -1555,11 +1631,38 @@ static bool test_pipeline_semantic_checks(void) {
     TEST_ASSERT(!pipeline_run(&src_lex, &diag_lex, true, true, &res_lex), "pipeline should fail");
     TEST_ASSERT(res_lex.lexical == STAGE_FAILED && diag_lex.lexical_errors == 1,
                 "1 lexical error reported");
+    TEST_ASSERT(res_lex.syntactic == STAGE_FAILED,
+                "stage 2 must not report PASSED when stage 1 failed");
     TEST_ASSERT(diag_lex.syntax_errors == 0, "no duplicate syntax cascade on TOKEN_ERROR");
     TEST_ASSERT(res_lex.semantic == STAGE_SKIPPED, "semantic skipped after lexical error");
     pipeline_free(&res_lex);
     diag_free(&diag_lex);
     source_free(&src_lex);
+
+    /* Duplicate rule detection must scale past 128 rules */
+    size_t many_cap = 150 * 40 + 64;
+    char *many_buf = (char *)malloc(many_cap);
+    TEST_ASSERT(many_buf != NULL, "allocation succeeded for >128 rules test");
+    char *mp = many_buf;
+    for (int i = 0; i < 135; i++) {
+        mp += sprintf(mp, "rule R%d:\n  let x := %d\nend rule\n", i, i);
+    }
+    mp += sprintf(mp, "rule R131:\n  let y := 1\nend rule\n");
+    SourceBuffer many_src;
+    TEST_ASSERT(source_from_string("many_rules.helix", many_buf, &many_src), "source_from_string");
+    free(many_buf);
+    DiagnosticEngine many_diag;
+    diag_init(&many_diag, &many_src, NULL);
+    PipelineResult many_res;
+    TEST_ASSERT(!pipeline_run(&many_src, &many_diag, true, true, &many_res),
+                "duplicate rule past 128 should fail semantic analysis");
+    TEST_ASSERT(many_res.lexical == STAGE_PASSED && many_res.syntactic == STAGE_PASSED,
+                "lexical and syntactic stages passed for >128 rules");
+    TEST_ASSERT(many_res.semantic == STAGE_FAILED && many_diag.semantic_errors == 1,
+                "duplicate rule R131 after rule 128 reported exactly 1 semantic error");
+    pipeline_free(&many_res);
+    diag_free(&many_diag);
+    source_free(&many_src);
 
     /* Shadowing in separate then/otherwise branch scopes must pass */
     const char *branch_ok =

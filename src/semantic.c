@@ -1,4 +1,5 @@
 #include "semantic.h"
+#include <stdlib.h>
 #include <string.h>
 
 #define SEMANTIC_MAX_VARS 128
@@ -278,8 +279,9 @@ bool semantic_analyze(const AstProgram *program, DiagnosticEngine *diag) {
         return false;
 
     size_t errors_before = diag->semantic_errors;
-    const char *seen_rules[SEMANTIC_MAX_VARS];
+    const char **seen_rules = NULL;
     size_t seen_rule_count = 0;
+    size_t seen_rule_cap = 0;
 
     for (size_t r = 0; r < program->root->count; r++) {
         const AstNode *rule = program->root->children[r];
@@ -297,8 +299,20 @@ bool semantic_analyze(const AstProgram *program, DiagnosticEngine *diag) {
                         break;
                     }
                 }
-                if (!dup && seen_rule_count < SEMANTIC_MAX_VARS)
+                if (!dup) {
+                    if (seen_rule_count == seen_rule_cap) {
+                        size_t next_cap = seen_rule_cap ? seen_rule_cap * 2 : 16;
+                        const char **grown = (const char **)realloc(
+                            seen_rules, next_cap * sizeof(*seen_rules));
+                        if (!grown) {
+                            free(seen_rules);
+                            return false;
+                        }
+                        seen_rules = grown;
+                        seen_rule_cap = next_cap;
+                    }
                     seen_rules[seen_rule_count++] = rname->lexeme;
+                }
             }
         }
         SemanticAnalyzer sa = {0};
@@ -307,5 +321,6 @@ bool semantic_analyze(const AstProgram *program, DiagnosticEngine *diag) {
         for (size_t i = 0; i < rule->count; i++)
             check_stmt(&sa, rule->children[i]);
     }
+    free(seen_rules);
     return diag->semantic_errors == errors_before;
 }

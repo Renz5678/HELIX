@@ -50,7 +50,9 @@ bool pipeline_run(const SourceBuffer *source, DiagnosticEngine *diag,
     parser_init(&parser, &out->tokens, diag);
     out->ast = parser_build_ast(&parser);
     out->syntactic_ms = now_ms() - t1;
-    out->syntactic = (out->ast != NULL && diag->syntax_errors == 0) ? STAGE_PASSED : STAGE_FAILED;
+    out->syntactic = (out->lexical == STAGE_PASSED && out->ast != NULL && diag->syntax_errors == 0)
+                         ? STAGE_PASSED
+                         : STAGE_FAILED;
 
     if (!run_semantic)
         return (out->lexical == STAGE_PASSED && out->syntactic == STAGE_PASSED);

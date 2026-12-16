@@ -99,8 +99,18 @@ static void ast_print_node(const AstProgram *p, const AstNode *n, FILE *out, int
         fprintf(out, " (%s)", p->tokens.items[n->start].lexeme);
     } else if ((n->kind == AST_COMPARISON || n->kind == AST_ADD || n->kind == AST_MUL ||
                 n->kind == AST_OR || n->kind == AST_AND) &&
-               n->count >= 2 && n->children[0]->end < p->tokens.count) {
-        fprintf(out, " (%s)", p->tokens.items[n->children[0]->end].lexeme);
+               n->count >= 2) {
+        bool printed = false;
+        for (size_t i = 0; i + 1 < n->count; i++) {
+            size_t op_idx = n->children[i]->end;
+            if (op_idx < p->tokens.count) {
+                fputs(printed ? ", " : " (", out);
+                fputs(p->tokens.items[op_idx].lexeme, out);
+                printed = true;
+            }
+        }
+        if (printed)
+            fputc(')', out);
     } else if (n->kind == AST_POSTFIX && n->count >= 1 && n->children[0]->end < n->end) {
         fputs(" (", out);
         for (size_t i = n->children[0]->end; i < n->end && i < p->tokens.count; i++)

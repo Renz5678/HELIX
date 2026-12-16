@@ -63,6 +63,38 @@ class FileOperations(unittest.TestCase):
                             self.assertIn("already exists", result["error"])
                     self.assertEqual(post("write", b"saved"), (200, {"ok": True}))
                     self.assertEqual(path.read_bytes(), b"saved")
+                    self.assertEqual(post("write", b""), (200, {"ok": True}))
+                    self.assertEqual(path.read_bytes(), b"")
+
+                    # Write to a missing parent directory fails with 500, not 200
+                    status, result = post("write", b"data", "workspace/missing_dir/file.helix")
+                    self.assertEqual(status, 500)
+                    self.assertFalse(result["ok"])
+
+                    # Reject %00, malformed % escapes, and backslashes in /api/fs
+                    def post_raw(raw_query, body=b"x"):
+                        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+                        try:
+                            conn.request("POST", f"/api/fs?{raw_query}", body)
+                            response = conn.getresponse()
+                            return response.status, json.load(response)
+                        finally:
+                            conn.close()
+
+                    for raw_query in (
+                        "op=write&path=workspace%2Frules%2Fbad%00.helix",
+                        "op=write&path=workspace%2Frules%2F%ZZ.helix",
+                        "op=write&path=workspace%2Frules%2F%2",
+                        "op=write&path=workspace%2Frules%5Cbad.helix",
+                        "op=mkdir&path=workspace%2Fsub%5Cdir",
+                        "op=mkdir&path=workspace%2Fsub%00dir",
+                        "op=rename&path=workspace%2Frules%2Fexample.helix&to=workspace%2Frules%5Cx.helix",
+                        "op=rename&path=workspace%2Frules%2Fexample.helix&to=workspace%2Frules%2Fx%00.helix",
+                    ):
+                        with self.subTest(raw_query=raw_query):
+                            status, result = post_raw(raw_query)
+                            self.assertEqual(status, 403)
+                            self.assertFalse(result["ok"])
                 finally:
                     server.terminate()
 

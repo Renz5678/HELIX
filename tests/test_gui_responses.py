@@ -19,7 +19,8 @@ class ServerResponses(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
-        examples = Path(root.name) / "examples"
+        self.root = Path(root.name)
+        examples = self.root / "examples"
         examples.mkdir()
         self.content = b"first\x00second\xff"
         (examples / "a&b.helix").write_bytes(self.content)
@@ -57,9 +58,35 @@ class ServerResponses(unittest.TestCase):
                 self.check_response("/api/library/file?" + query, 200, self.content)
 
     def test_invalid_path(self):
-        for query in ["path=other/file", "otherpath=examples%2Fa%26b.helix"]:
+        for query in [
+            "path=other/file",
+            "otherpath=examples%2Fa%26b.helix",
+            "path=examples%2Fa%00b.helix",
+            "path=examples%2F%ZZ.helix",
+            "path=examples%2F%2",
+            "path=examples%2Ftrailing%",
+            "path=examples%5Ca%26b.helix",
+            "path=examples\\a%26b.helix",
+        ]:
             with self.subTest(query=query):
                 self.check_response("/api/library/file?" + query, 403, b"Invalid module path")
+
+    def test_serve_index(self):
+        # Missing index returns 500
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+            conn.request("GET", "/")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 500)
+            response.read()
+
+        # Present gui/dist/index.html is served for /, /index.html, and /index.html?v=1
+        gui_dir = self.root / "gui" / "dist"
+        gui_dir.mkdir(parents=True)
+        html = b"<!doctype html><html><body>HELIX</body></html>"
+        (gui_dir / "index.html").write_bytes(html)
+        for url in ("/", "/index.html", "/index.html?v=1", "/?tab=editor"):
+            with self.subTest(url=url):
+                self.check_response(url, 200, html)
 
 
 if __name__ == "__main__":

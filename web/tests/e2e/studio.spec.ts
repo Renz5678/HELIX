@@ -155,7 +155,9 @@ test("IntelliSense predicts bound series, accepts inline ghost-text, shows hover
   await page.keyboard.type("source glucose_data");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("when gl", { delay: 30 });
+  await page.keyboard.type("when ");
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("gl", { delay: 30 });
   const suggestWidget = page.locator(".monaco-editor .suggest-widget");
   await expect(suggestWidget).toBeVisible();
   await expect(suggestWidget).toContainText("glucose_data.latest");

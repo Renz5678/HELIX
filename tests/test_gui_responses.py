@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from http.client import HTTPConnection
+import json
 from pathlib import Path
 import socket
 import subprocess
@@ -87,6 +88,52 @@ class ServerResponses(unittest.TestCase):
         for url in ("/", "/index.html", "/index.html?v=1", "/?tab=editor"):
             with self.subTest(url=url):
                 self.check_response(url, 200, html)
+
+    def test_evaluate(self):
+        source = (
+            'rule GlucoseAlert:\n'
+            '    source glucose_data\n'
+            '    when glucose_data.latest > 200:\n'
+            '    then:\n'
+            '        alert: "High Glucose", "HIGH"\n'
+            '    end when\n'
+            'end rule\n'
+        )
+        dataset = json.dumps({
+            "schemaVersion": 1,
+            "evaluationTime": "2026-10-31T12:00:00Z",
+            "Bindings": {"Labs.glucose": {"table": "glucose_data", "column": "value"}},
+            "tables": [{
+                "name": "glucose_data",
+                "patientIdColumn": "patient_id",
+                "timestampColumn": "timestamp",
+                "defaultValueColumn": "value",
+                "columns": [
+                    {"name": "patient_id", "type": "String"},
+                    {"name": "timestamp", "type": "DateTime"},
+                    {"name": "value", "type": "Float"},
+                ],
+                "rows": [
+                    {"patient_id": "P001", "value": 150, "timestamp": "2026-10-31T08:00:00Z"},
+                    {"patient_id": "P002", "value": 275, "timestamp": "2026-10-31T09:00:00Z"},
+                ],
+            }],
+        })
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+            conn.request("POST", "/api/evaluate", json.dumps({"source": source, "data": dataset}))
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            body = json.loads(resp.read())
+            self.assertTrue(body["success"])
+            self.assertEqual(len(body["results"]), 2)
+            self.assertEqual(len(body["results"][0]["actions"]), 0)
+            self.assertEqual(len(body["results"][1]["actions"]), 1)
+
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+            conn.request("POST", "/api/evaluate", b"{}")
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 400)
+            resp.read()
 
 
 if __name__ == "__main__":

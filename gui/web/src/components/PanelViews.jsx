@@ -155,6 +155,7 @@ export function DiagnosticsView({ report, code, diagnostics, onJump }) {
         <div className="flex flex-wrap gap-4 font-mono text-[11px] text-helix-muted">
           <span>lexical errors <b className="text-helix-text">{stats.lexicalErrors}</b></span>
           <span>syntax errors <b className="text-helix-text">{stats.syntaxErrors}</b></span>
+          <span>semantic errors <b className="text-helix-text">{stats.semanticErrors ?? 0}</b></span>
           <span>warnings <b className="text-helix-text">{warnings}</b></span>
           <span>tokens <b className="text-helix-text">{stats.tokens}</b></span>
           <span>rules <b className="text-helix-text">{stats.rules}</b></span>
@@ -166,7 +167,7 @@ export function DiagnosticsView({ report, code, diagnostics, onJump }) {
         {diagnostics.length === 0 ? (
           <div className="p-6 text-center text-xs leading-relaxed text-helix-dim">
             <svg viewBox="0 0 24 24" className="mx-auto mb-2.5 h-8 w-8 opacity-40" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
-            No diagnostics — the module compiles clean.<br />Lexical analysis and parsing both succeeded.
+            No diagnostics — the module compiles clean.<br />Lexical, syntactic, and semantic analysis all succeeded.
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">

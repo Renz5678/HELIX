@@ -39,7 +39,10 @@
 #include "token.h"
 #include "keywords.h"
 #include "lexer.h"
+#include "json.h"
 #include "parser.h"
+#include "semantic.h"
+#include "wasm_api.h"
 
 #define DEFAULT_PORT    8080
 #define REQUEST_CAP     (64 * 1024)   /* max header+body bytes we read   */
@@ -156,9 +159,10 @@ static const char *token_kind(TokenType t) {
 
 static const char *diag_severity(DiagnosticKind k) {
     switch (k) {
-        case DIAG_LEXICAL_ERROR: return "lexical";
-        case DIAG_SYNTAX_ERROR:  return "syntax";
-        default:                 return "warning";
+        case DIAG_LEXICAL_ERROR:  return "lexical";
+        case DIAG_SYNTAX_ERROR:   return "syntax";
+        case DIAG_SEMANTIC_ERROR: return "semantic";
+        default:                  return "warning";
     }
 }
 
@@ -179,7 +183,11 @@ static char *analyze_to_json(const char *code, size_t code_len, size_t *out_len)
 
     Parser parser;
     parser_init(&parser, &tokens, &diag);
-    parser_parse(&parser);
+    AstProgram *ast = parser_build_ast(&parser);
+    if (ast && diag.lexical_errors == 0 && diag.syntax_errors == 0) {
+        semantic_analyze(ast, &diag);
+    }
+    ast_program_free(ast);
 
     size_t rules = 0;
     for (size_t i = 0; i < tokens.count; i++) {
@@ -190,17 +198,19 @@ static char *analyze_to_json(const char *code, size_t code_len, size_t *out_len)
     for (size_t i = 0; i < code_len; i++) if (code[i] == '\n') lines++;
     if (code_len > 0) lines++;
 
-    bool valid = (diag.lexical_errors == 0 && diag.syntax_errors == 0);
+    bool valid = (diag.lexical_errors == 0 && diag.syntax_errors == 0 &&
+                  diag.semantic_errors == 0);
 
     Buf b = {NULL, 0, 0};
     if (!buf_init(&b, 4096)) goto cleanup;
 
     buf_puts(&b, "{\"ok\":true,\"stats\":{");
     buf_printf(&b, "\"tokens\":%zu,\"lexicalErrors\":%zu,\"syntaxErrors\":%zu,"
-                   "\"warnings\":%zu,\"rules\":%zu,\"bytes\":%zu,\"lines\":%zu,"
-                   "\"valid\":%s}",
+                   "\"semanticErrors\":%zu,\"warnings\":%zu,\"rules\":%zu,"
+                   "\"bytes\":%zu,\"lines\":%zu,\"valid\":%s}",
                tokens.count, diag.lexical_errors, diag.syntax_errors,
-               diag.warnings, rules, code_len, lines, valid ? "true" : "false");
+               diag.semantic_errors, diag.warnings, rules, code_len, lines,
+               valid ? "true" : "false");
 
     buf_puts(&b, ",\"tokens\":[");
     for (size_t i = 0; i < tokens.count; i++) {
@@ -259,14 +269,17 @@ static char *read_file_all(const char *path, size_t *out_len) {
 /* Clinical module library: browse .helix files on disk                */
 /* ------------------------------------------------------------------ */
 static void collect_dir(const char *real_dir, const char *display_dir,
-                        bool read_only, Buf *out_json, size_t *count) {
+                        bool read_only, const char *prefix,
+                        Buf *out_json, size_t *count) {
     DIR *d = opendir(real_dir);
     if (!d) return;
+    size_t plen = prefix ? strlen(prefix) : 0;
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         const char *nm = ent->d_name;
         size_t l = strlen(nm);
         if (l < 7 || strcmp(nm + l - 6, ".helix") != 0) continue;
+        if (plen > 0 && strncmp(nm, prefix, plen) != 0) continue;
 
         char full[512];
         if (strcmp(real_dir, ".") == 0)
@@ -538,15 +551,15 @@ static void handle_client(SOCKET c) {
                     if (ent->d_name[0] == '.') continue;
                     char sub[300];
                     snprintf(sub, sizeof(sub), "workspace/%s", ent->d_name);
-                    collect_dir(sub, ent->d_name, false, &b, &count);
+                    collect_dir(sub, ent->d_name, false, NULL, &b, &count);
                 }
                 closedir(ws);
             }
 
-            /* Project fixtures (read-only — protected test data) */
-            collect_dir("examples", "examples", true, &b, &count);
-            collect_dir("tests/parser", "tests", true, &b, &count);
-            collect_dir("tests/invalid", "tests", true, &b, &count);
+            /* Project fixtures (read-only — show only the 6 curated showcase examples) */
+            collect_dir("examples", "examples", true, "showcase_", &b, &count);
+            collect_dir("tests/parser", "tests", true, NULL, &b, &count);
+            collect_dir("tests/invalid", "tests", true, NULL, &b, &count);
             buf_puts(&b, "]}");
             send_json(c, "200 OK", b.data, b.len);
             free(b.data);
@@ -665,6 +678,25 @@ static void handle_client(SOCKET c) {
                 send_json(c, "500 Internal Server Error", msg, strlen(msg));
             }
         }
+    } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/evaluate") == 0) {
+        char err[128] = {0};
+        JsonValue *root = body_len ? json_parse(body, err, sizeof(err)) : NULL;
+        const char *src = root ? json_text(json_get(root, "source")) : NULL;
+        const char *data = root ? json_text(json_get(root, "data")) : NULL;
+        if (!src || !data) {
+            const char *msg = "{\"ok\":false,\"error\":\"expected JSON with source and data strings\"}";
+            send_json(c, "400 Bad Request", msg, strlen(msg));
+        } else {
+            char *out = helix_evaluate(src, data);
+            if (out) {
+                send_json(c, "200 OK", out, strlen(out));
+                helix_free_result(out);
+            } else {
+                const char *msg = "{\"ok\":false,\"error\":\"evaluation failed\"}";
+                send_json(c, "500 Internal Server Error", msg, strlen(msg));
+            }
+        }
+        json_value_free(root);
     } else {
         send_response(c, "404 Not Found", "text/plain; charset=utf-8",
                       "Not found", 9);

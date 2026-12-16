@@ -300,7 +300,7 @@ export default function App() {
         onToggleSidebar={() => setSideOpen((s) => !s)}
         onExportJson={() => report && (exportJson(report, meta, code), log('ok', 'exported JSON report'))}
         onExportYaml={() => report && (exportYaml(report, meta, code), log('ok', 'exported YAML summary'))}
-        onAnalyze={() => { clearTimeout(debounceRef.current); runAnalysis(code); }}
+        onAnalyze={() => { clearTimeout(debounceRef.current); setBottomView('diagnostics'); runAnalysis(code); }}
       />
 
       <div className="flex min-h-0 flex-1">

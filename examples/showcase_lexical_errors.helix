@@ -1,0 +1,21 @@
+# Showcase (Error #1): Lexical Analyzer Gauntlet
+# Demonstrates: 6 distinct DFA lexical error classes detected in one pass
+# with clean lexical-to-syntax isolation (no duplicate syntax cascades):
+# (1) malformed numeric suffix, (2) multiple decimal points, (3) invalid escape,
+# (4) unterminated string, (5) illegal character '@', (6) unsupported lone '!'.
+rule LexicalGauntlet:
+    intent: "Trigger all 6 major lexical error classes"
+    source glucose_data
+
+    let bad_suffix := 250mg
+    let bad_float := 37.5.2
+    let bad_escape := "Alert\qLevel"
+    let unclosed := "Missing closing quote
+    let illegal_sym := @
+    let bad_bang := !
+
+    when glucose_data.latest > 200:
+    then:
+        alert: "All 6 lexical errors isolated in Stage 1"
+    end when
+end rule

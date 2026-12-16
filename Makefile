@@ -23,7 +23,7 @@ else
 MKDIR_P = mkdir -p $(1)
 endif
 
-.PHONY: all test test-c test-api test-sanitize sanitize wasm clean test-fault test-wasm gui web dev
+.PHONY: all test test-c test-api test-sanitize sanitize wasm clean test-fault test-wasm gui web dev bench
 
 all: build/native/helix build/native/libhelix.so
 
@@ -93,6 +93,12 @@ test-fault: build/native/fault_driver
 
 build/native/test_studio: $(OBJS) tests/test_studio.c
 	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) -o $@ $^ -lm
+
+build/native/bench_helix: $(OBJS) tests/bench_helix.c
+	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) -o $@ $^ -lm
+
+bench: build/native/bench_helix
+	./build/native/bench_helix
 
 build/sanitize/test_studio: $(ENGINE) tests/test_studio.c $(wildcard include/*.h)
 	@$(call MKDIR_P,$(@D))
